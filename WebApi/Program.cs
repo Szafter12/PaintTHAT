@@ -20,7 +20,6 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllers();
 
-// Swagger z obs³ug¹ Bearer JWT (przycisk Authorize w UI)
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
 {
@@ -86,18 +85,19 @@ builder.Services.AddCors(options =>
               .AllowAnyHeader();
     });
 });
-
+builder.Services.AddProblemDetails();
+builder.Services.AddHttpContextAccessor();
 var app = builder.Build();
-
-// Odpalone bez warunku IsDevelopment(), ¿eby dzia³a³o te¿ w Dockerze
+app.UseExceptionHandler();
 app.UseSwagger();
 app.UseSwaggerUI();
 
-// Automatyczne na³o¿enie migracji SQLite przy starcie kontenera
 using (var scope = app.Services.CreateScope())
 {
     var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     await context.Database.MigrateAsync();
+    //tryb WAL
+    await context.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;");
 }
 
 var drawingsPath = Path.Combine(app.Environment.ContentRootPath, "wwwroot", "drawings");
@@ -107,6 +107,8 @@ app.UseStaticFiles();
 app.UseCors("AllowReact");
 app.UseAuthentication();
 app.UseAuthorization();
+app.MapGet("/", () => Results.Redirect("/swagger")).ExcludeFromDescription();
+app.MapGet("/api/health", () => Results.Ok(new { status = "Healthy", timestamp = DateTime.UtcNow }));
 app.MapControllers();
 
 app.Run();
