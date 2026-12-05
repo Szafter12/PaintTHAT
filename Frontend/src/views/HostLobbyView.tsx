@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { playSound } from '../hooks/sounds';
+import { API_CONFIG } from '../api/config';
 import type { KeyboardEvent } from 'react';
 import type { GameSettings, PlayerInfo } from '../types/game';
 import type { SendPacketFn } from '../types/websocket';
@@ -15,8 +16,6 @@ interface HostLobbyViewProps {
   roomCode: string;
   onStartGame: (settings: GameSettings | any) => void;
   onLogout: () => void;
-  /** Ustawienia z poprzedniej gry (po powrocie z ekranu wyników). */
-  /** Host usuwa gracza z lobby. */
   onKickPlayer?: (nickname: string) => void;
   initialSettings?: { maxRounds: number; roundTime: number; customWords: string[] };
 }
@@ -41,7 +40,6 @@ export function HostLobbyView({
   const [showSettings, setShowSettings] = useState<boolean>(false);
   const [confirmKick, setConfirmKick] = useState<string | null>(null);
 
-  // Dźwięk, gdy ktoś nowy dołączy do pokoju
   const prevCountRef = useRef<number>(players.length);
   useEffect(() => {
     if (players.length > prevCountRef.current) playSound('join');
@@ -73,8 +71,7 @@ export function HostLobbyView({
     const time = Math.max(10, Math.floor(roundTime) || 60);
 
     try {
-      const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5098/api';
-      const response = await fetch(`${API_URL}/words/random?count=15`);
+      const response = await fetch(`${API_CONFIG.ASPNET_BASE_URL}/words/random?count=15`);
       
       if (!response.ok) {
         throw new Error('Błąd pobierania z bazy danych');
@@ -114,7 +111,6 @@ export function HostLobbyView({
     <div className="host">
       <header className="host-header">
         <div className="logo-area">
-          {/* Logo z CSS (--logo-img w assets.css) */}
           <div className="host-logo" role="img" aria-label="Logo"></div>
         </div>
         <div className="user-actions">
@@ -214,7 +210,6 @@ export function HostLobbyView({
             </button>
           </div>
 
-          {/* Miejsce na kod QR (generowany z kodu pokoju – do dodania później) */}
           <div className="pixel-frame qr-frame">
             <RoomQrCode roomCode={roomCode} />
           </div>
