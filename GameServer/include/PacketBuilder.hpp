@@ -54,12 +54,14 @@ namespace Packet {
         };
     }
 
-    inline json makeChooseWord(const std::vector<std::string> &threeWords) {
+    inline json makeChooseWord(const std::vector<std::string> &threeWords, int currentRound, int maxRounds) {
         return {
             {"type", "CHOOSE_WORD"},
             {
                 "payload", {
-                    {"words", threeWords}
+                    {"words", threeWords},
+                    {"currentRound", currentRound},
+                    {"maxRounds", maxRounds}
                 }
             }
         };
@@ -74,12 +76,14 @@ namespace Packet {
         };
     }
 
-    inline json makeWaitingForWord(std::string_view drawerNick) {
+    inline json makeWaitingForWord(std::string_view drawerNick, int currentRound, int maxRounds) {
         return {
             {"type", "WAITING_FOR_WORD"},
             {
                 "payload", {
-                    {"drawer", drawerNick}
+                    {"drawer", drawerNick},
+                    {"currentRound", currentRound},
+                    {"maxRounds", maxRounds}
                 }
             }
         };
@@ -156,7 +160,8 @@ namespace Packet {
         };
     }
 
-    inline json makeEndRound(const std::vector<Player> &players, std::string_view revealedWord) {
+    inline json makeEndRound(const std::vector<Player> &players, std::string_view revealedWord,
+                             int currentRound, int maxRounds, bool isLastTurn) {
         json playersArray = json::array();
 
         for (const auto &p: players) {
@@ -173,6 +178,9 @@ namespace Packet {
             {
                 "payload", {
                     {"word", std::string(revealedWord)},
+                    {"currentRound", currentRound},
+                    {"maxRounds", maxRounds},
+                    {"isLastTurn", isLastTurn},
                     {"leaderboard", playersArray}
                 }
             }

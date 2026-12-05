@@ -22,6 +22,10 @@ void Room::changeState(std::unique_ptr<IRoomState> newState) {
 
 void Room::onPacket(crow::websocket::connection &conn, const json &packet) {
     std::lock_guard<std::mutex> lock(this->roomMutex);
+    if (packet.value("type", "") == "PING") {
+        conn.send_text(R"({"type":"PONG","payload":{}})");
+        return;
+    }
     this->currentState->handlePacket(*this, conn, packet);
 }
 
@@ -104,6 +108,7 @@ void Room::onClose(crow::websocket::connection &conn) {
 void Room::setupRoom(const json &packet) {
     const auto &payload = packet.at("payload");
     this->currentRound = 0;
+    this->drawStack.clear();
     int maxRounds_p = payload.at("maxRounds").get<int>();
     int roundTime_p = payload.at("roundTime").get<int>();
 

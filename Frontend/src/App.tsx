@@ -52,8 +52,18 @@ export function App() {
 
   useEffect(() => {
     const handleRoundEnd = (e: Event) => {
-      const detail = (e as CustomEvent<{ word?: string; leaderboard?: RoundResultPlayer[] }>).detail;
+      const detail = (
+        e as CustomEvent<{
+          word?: string;
+          currentRound?: number;
+          maxRounds?: number;
+          leaderboard?: RoundResultPlayer[];
+        }>
+      ).detail;
+
       setIsRoundActive(false);
+      if (typeof detail?.currentRound === 'number') setCurrentRound(detail.currentRound);
+      if (typeof detail?.maxRounds === 'number') setMaxRounds(detail.maxRounds);
 
       if (detail?.leaderboard && Array.isArray(detail.leaderboard)) {
         setConnectedPlayers((prev) =>
@@ -102,8 +112,17 @@ export function App() {
 
     const handleDrawerQuit = (e: Event) => {
       const detail = (e as CustomEvent<{ nickname?: string }>).detail;
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          id: Date.now() + Math.random(),
+          nickname: 'System',
+          text: `Rysownik ${detail?.nickname || ''} opuścił pokój.`,
+          type: 'system',
+        },
+      ]);
       showNotice(`Rysownik ${detail?.nickname || ''} opuścił pokój — runda została zakończona.`, {
-        title: 'Koniec rundy',
+        title: 'Koniec tury',
         type: 'info',
       });
     };
@@ -121,54 +140,91 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    const handleChooseWord = (e: any) => {
+    const handleChooseWord = (e: Event) => {
+      const detail = (
+        e as CustomEvent<{ words?: string[]; currentRound?: number; maxRounds?: number } | string[]>
+      ).detail;
+      const words = Array.isArray(detail) ? detail : detail?.words || [];
+
       roundStartedRef.current = false;
       setPlayerRoundEndWord(null);
       setCurrentDrawer(playerData?.nickname || 'Ja');
-      setWordOptions(e.detail || []);
+      setWordOptions(words);
       setIsRoundActive(false);
-      setCurrentRound((prev) => prev + 1);
+
+      if (!Array.isArray(detail)) {
+        if (typeof detail?.currentRound === 'number') setCurrentRound(detail.currentRound);
+        if (typeof detail?.maxRounds === 'number') setMaxRounds(detail.maxRounds);
+      }
+
       setChatMessages([]);
       setConnectedPlayers((prev) => prev.map((p) => ({ ...p, isGuessed: false })));
     };
 
-    const handleWaitingForWord = (e: any) => {
+    const handleWaitingForWord = (e: Event) => {
+      const detail = (
+        e as CustomEvent<{ drawer?: string; currentRound?: number; maxRounds?: number } | string>
+      ).detail;
+      const drawer = typeof detail === 'string' ? detail : detail?.drawer;
+
       roundStartedRef.current = false;
       setPlayerRoundEndWord(null);
-      if (e.detail) {
-        setCurrentDrawer(e.detail);
+      if (drawer) {
+        setCurrentDrawer(drawer);
       }
       setWordOptions([]);
       setIsRoundActive(false);
-      setCurrentRound((prev) => prev + 1);
-      setChatMessages([]);
+
+      if (typeof detail === 'object' && detail !== null) {
+        if (typeof detail.currentRound === 'number') setCurrentRound(detail.currentRound);
+        if (typeof detail.maxRounds === 'number') setMaxRounds(detail.maxRounds);
+      }
+
+      setChatMessages([
+        {
+          id: Date.now() + Math.random(),
+          nickname: 'System',
+          text: `${drawer || 'Rysownik'} wybiera teraz słowo...`,
+          type: 'system',
+        },
+      ]);
       setConnectedPlayers((prev) => prev.map((p) => ({ ...p, isGuessed: false })));
     };
 
-    const handleTimeLeft = (e: any) => {
+    const handleTimeLeft = (e: Event) => {
+      const time = (e as CustomEvent<number>).detail;
       if (!roundStartedRef.current) {
-        setChatMessages([]);
+        setChatMessages([
+          {
+            id: Date.now() + Math.random(),
+            nickname: 'System',
+            text: 'Rysowanie rozpoczęte! Zgadujcie hasło.',
+            type: 'system',
+          },
+        ]);
         setConnectedPlayers((prev) => prev.map((p) => ({ ...p, isGuessed: false })));
         if (userRoleRef.current === 'host') playSound('start');
-      } else if (userRoleRef.current === 'host' && e.detail > 0 && e.detail <= 10) {
+      } else if (userRoleRef.current === 'host' && time > 0 && time <= 10) {
         playSound('tick');
       }
       roundStartedRef.current = true;
-      setRoundTimeLeft(e.detail);
+      setRoundTimeLeft(time);
       setIsRoundActive(true);
     };
 
-    const handleGuessMiss = (e: any) => {
+    const handleGuessMiss = (e: Event) => {
+      const detail = (e as CustomEvent<{ nickname: string; guessWord: string }>).detail;
       setChatMessages((prev) => [
         ...prev,
-        { id: Date.now() + Math.random(), nickname: e.detail.nickname, text: e.detail.guessWord, type: 'miss' },
+        { id: Date.now() + Math.random(), nickname: detail.nickname, text: detail.guessWord, type: 'miss' },
       ]);
     };
 
-    const handleGuessAlmost = (e: any) => {
+    const handleGuessAlmost = (e: Event) => {
+      const detail = (e as CustomEvent<{ nickname: string; guessWord: string }>).detail;
       setChatMessages((prev) => [
         ...prev,
-        { id: Date.now() + Math.random(), nickname: e.detail.nickname, text: e.detail.guessWord, type: 'almost' },
+        { id: Date.now() + Math.random(), nickname: detail.nickname, text: detail.guessWord, type: 'almost' },
       ]);
     };
 
@@ -193,7 +249,6 @@ export function App() {
     const pathname = window.location.pathname;
 
     if (pathname.includes('host-room')) {
-      // Po odświeżeniu strony przez Hosta pokój na serwerze jest zamykany — wracamy na ekran główny
       window.history.replaceState({}, '', '/');
       setRoomCode(null);
       setUserRole(null);
@@ -234,7 +289,7 @@ export function App() {
   );
 
   const handleGameStarted = useCallback(() => {
-    setCurrentRound(0);
+    setCurrentRound(1);
     setPlayerRoundEndWord(null);
     setChatMessages([]);
     setConnectedPlayers((prev) =>
@@ -261,14 +316,18 @@ export function App() {
       );
       setChatMessages((prev) => [
         ...prev,
-        { id: Date.now() + Math.random(), nickname, text: 'Odgadł(a) hasło!', type: 'correct' },
+        {
+          id: Date.now() + Math.random(),
+          nickname,
+          text: `${nickname} odgadł(a) hasło!`,
+          type: 'correct',
+        },
       ]);
     },
     []
   );
 
-  const handleLeaveRoom = useCallback(() => {
-    closeSocket();
+  const resetToMenu = useCallback(() => {
     window.history.pushState({}, '', '/');
     setRoomCode(null);
     setUserRole(null);
@@ -284,14 +343,14 @@ export function App() {
     onLobbyUpdate: handleLobbyUpdate,
     onGameStarted: handleGameStarted,
     onPlayerGuessed: handlePlayerGuessed,
+    onUnexpectedDisconnect: () => {
+      resetToMenu();
+      showNotice('Utracono połączenie z pokojem.', { title: 'Rozłączono', type: 'info' });
+    },
     onRoomError: (code, message) => {
       if (code === 'HOST_LEFT') {
         closeSocket();
-        window.history.pushState({}, '', '/');
-        setRoomCode(null);
-        setUserRole(null);
-        setConnectedPlayers([]);
-        setCurrentView('menu');
+        resetToMenu();
         showNotice(message, { title: 'Pokój zamknięty', type: 'info' });
         return;
       }
@@ -300,13 +359,18 @@ export function App() {
         title: code === 'NOT_ENOUGH_PLAYERS' ? 'Koniec gry' : 'Uwaga!',
         type: code === 'NOT_ENOUGH_PLAYERS' ? 'info' : 'error',
       });
-      if (code === 'ROOM_NOT_FOUND' || code === 'ROOM_EXISTS') {
+      if (code === 'ROOM_NOT_FOUND' || code === 'ROOM_EXISTS' || code === 'GAME_IN_PROGRESS') {
         closeSocket();
         setRoomCode(null);
         setUserRole(null);
       }
     },
   });
+
+  const handleLeaveRoom = useCallback(() => {
+    closeSocket();
+    resetToMenu();
+  }, [closeSocket, resetToMenu]);
 
   const handleHostCreateRoom = async (username: string, avatar: string) => {
     const { pin } = await createRoomRequest(username);
@@ -327,7 +391,7 @@ export function App() {
       customWords: customWords ?? [],
     });
     setMaxRounds(settings.maxRounds);
-    setCurrentRound(0);
+    setCurrentRound(1);
     setChatMessages([]);
     setConnectedPlayers((prev) =>
       prev.map((p) => ({ ...p, points: 0, isGuessed: false, isDrawer: false }))
@@ -422,17 +486,17 @@ export function App() {
       {currentView === 'playerGuess' && playerData && roomCode && (
         playerRoundEndWord !== null ? (
           <div className="menu player-screen" style={{ textAlign: 'center', padding: '40px' }}>
-            <h2>Koniec rundy!</h2>
+            <h2>Koniec tury!</h2>
             <p style={{ fontSize: '24px', margin: '16px 0' }}>
               Hasło to: <strong style={{ color: '#ffd800' }}>{playerRoundEndWord}</strong>
             </p>
             <p style={{ color: '#aaa', fontSize: '18px' }}>
-              Oczekiwanie na rozpoczęcie kolejnej rundy przez Hosta...
+              Oczekiwanie na przejście dalej przez Hosta...
             </p>
           </div>
         ) : !currentDrawer ? (
           <div className="menu" style={{ textAlign: 'center', padding: '40px' }}>
-            <h2>Ładowanie rundy...</h2>
+            <h2>Ładowanie tury...</h2>
             <p style={{ color: '#aaa', fontSize: '20px', marginTop: '15px' }}>
               Maszyna losująca wybiera rysownika...
             </p>
