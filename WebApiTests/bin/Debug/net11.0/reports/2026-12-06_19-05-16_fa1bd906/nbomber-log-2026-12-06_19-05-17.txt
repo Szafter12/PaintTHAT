@@ -1,0 +1,16 @@
+2026-12-06 20:05:16.975 +01:00 [WRN] [ThreadId:17] Server GC mode is not enabled. For better performance and more accurate load test results, enable it by adding <ServerGarbageCollection>true</ServerGarbageCollection> to your .csproj file, or #:property ServerGarbageCollection=true to the top of your .cs file script. Docs: https://learn.microsoft.com/en-us/dotnet/core/runtime-config/garbage-collector#workstation-vs-server
+2026-12-06 20:05:17.021 +01:00 [INF] [ThreadId:13] NBomber 6.7.1 started a new session: 2026-12-06_19-05-16_fa1bd906
+2026-12-06 20:05:17.022 +01:00 [INF] [ThreadId:13] NBomber started as single node
+2026-12-06 20:05:17.025 +01:00 [INF] [ThreadId:13] License validation....
+2026-12-06 20:05:17.026 +01:00 [WRN] [ThreadId:13] THIS VERSION IS FREE ONLY FOR PERSONAL USE. You can't use it for an organization.
+2026-12-06 20:05:17.035 +01:00 [INF] [ThreadId:13] Reports folder: C:\Users\piotr\C compiler\PaintTHAT\WebApiTests\bin\Debug\net11.0\reports\2026-12-06_19-05-16_fa1bd906
+2026-12-06 20:05:17.035 +01:00 [INF] [ThreadId:13] Plugins: no plugins were loaded
+2026-12-06 20:05:17.035 +01:00 [INF] [ThreadId:13] Reporting sinks: no reporting sinks were loaded
+2026-12-06 20:05:17.035 +01:00 [INF] [ThreadId:13] Starting init...
+2026-12-06 20:05:17.044 +01:00 [INF] [ThreadId:13] Target scenarios: paintthat_api_load
+2026-12-06 20:05:17.047 +01:00 [INF] [ThreadId:13] Init finished
+2026-12-06 20:05:17.065 +01:00 [INF] [ThreadId:13] Starting bombing...
+2026-12-06 20:05:30.098 +01:00 [INF] [ThreadId:42] Stopping scenarios...
+2026-12-06 20:05:30.102 +01:00 [INF] [ThreadId:42] Calculating final statistics...
+2026-12-06 20:05:30.524 +01:00 [INF] [ThreadId:49] Reports saved in folder: C:\Users\piotr\C compiler\PaintTHAT\WebApiTests\bin\Debug\net11.0\reports\2026-12-06_19-05-16_fa1bd906
+2026-12-06 20:05:30.526 +01:00 [WRN] [ThreadId:49] THIS VERSION IS FREE ONLY FOR PERSONAL USE. You can't use it for an organization.

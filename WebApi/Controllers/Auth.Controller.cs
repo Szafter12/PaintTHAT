@@ -1,4 +1,6 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 using WebApi.DTOs;
 using WebApi.Services;
 
@@ -28,6 +30,7 @@ public class AuthController : ControllerBase
             return BadRequest(new { message = ex.Message });
         }
     }
+
     [HttpPost("login")]
     public async Task<IActionResult> Login([FromBody] LoginHostRequestDto request)
     {
@@ -40,5 +43,24 @@ public class AuthController : ControllerBase
         {
             return Unauthorized(new { message = ex.Message });
         }
+    }
+
+    [Authorize]
+    [HttpGet("me")]
+    public IActionResult GetProfile()
+    {
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        var email = User.FindFirstValue(ClaimTypes.Email);
+
+        if (string.IsNullOrEmpty(userId))
+        {
+            return Unauthorized(new { message = "Nieprawidłowy token." });
+        }
+
+        return Ok(new
+        {
+            userId,
+            email
+        });
     }
 }
