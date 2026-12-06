@@ -112,3 +112,4 @@ app.MapGet("/api/health", () => Results.Ok(new { status = "Healthy", timestamp =
 app.MapControllers();
 
 app.Run();
+public partial class Program { }
