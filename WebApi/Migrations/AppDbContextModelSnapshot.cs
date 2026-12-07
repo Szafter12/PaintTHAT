@@ -136,6 +136,21 @@ namespace WebApi.Migrations
                     b.ToTable("Rounds");
                 });
 
+            modelBuilder.Entity("WebApi.Models.Word", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("Words");
+                });
+
             modelBuilder.Entity("WebApi.Models.Room", b =>
                 {
                     b.HasOne("WebApi.Models.HostUser", "HostUser")

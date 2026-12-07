@@ -1,4 +1,7 @@
+<<<<<<< HEAD
 ﻿using Microsoft.AspNetCore.Cors.Infrastructure;
+=======
+>>>>>>> origin/master
 using Microsoft.AspNetCore.Mvc;
 using WebApi.Services;
 

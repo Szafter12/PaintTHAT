@@ -11,9 +11,6 @@
 #include "RoomStates.hpp"
 #include "Helper.hpp"
 
-#define MOCK_WORDS "pies", "kot", "ryba", "ptak", "drzewo", "kwiat", "słońce", "księżyc", "chmura", "dom", "okno", "drzwi", "krzesło", "stół", "łóżko", "lampa", "książka", "auto", "rower", "statek", "samolot", "pociąg", "jabłko", "banan", "pizza", "ser", "chleb", "woda", "kawa", "herbata", "buty", "spodnie", "czapka", "zegarek", "klucz", "telefon", "komputer", "myszka", "gitara", "bęben", "szkoła", "zamek", "plaża", "góry", "las", "ogień", "woda", "ziemia", "wiatr", "król", "królowa", "rycerz", "smok", "pirat", "duch", "wampir", "robot", "kosmonauta", "obcy", "ninja", "kucharz", "lekarz", "policjant", "strażak", "fryzjer", "malarz", "piłka", "bramka", "rower", "narty", "basen", "złoto", "srebro", "diament", "pieniądze", "portfel", "torba", "plecak", "walizka", "szczoteczka", "mydło", "lustro", "ręcznik", "grzebień", "nożyczki", "ołówek", "długopis", "gumka", "zeszyt", "linijka", "pudełko", "prezent", "balon", "tort", "świeczka", "flaga", "mapa", "kompas", "lornetka"
-
-
 enum class Guessing {
     Guessed,
     Miss,
@@ -29,7 +26,15 @@ public:
     void changeState(std::unique_ptr<IRoomState> newState);
 
     void onPacket(crow::websocket::connection &conn, const json &packet);
+
     void onClose(crow::websocket::connection &conn);
+
+    // Handling room
+    void setupRoom(const json &packet);
+
+    void onHostDisconnect();
+
+    bool kickPlayer(std::string_view nickname);
 
     // Handling players
     void addPlayer(crow::websocket::connection &conn, std::string_view playerName);
@@ -64,10 +69,11 @@ public:
 
     void addToGuessQueue(const crow::websocket::connection *conn);
 
-    void initWordPool(const std::vector<std::string> &words);
     void nextRound();
 
     // Getters
+    std::vector<Player> &getPlayers();
+
     const std::vector<Player> &getPlayers() const;
 
     Player *getCurrentDrawer();
@@ -100,6 +106,8 @@ public:
 
     [[nodiscard]] size_t getGuessedPlayersCount() const;
 
+    [[nodiscard]] const std::vector<std::string> &getCurrentWordsChoices() const;
+
 private:
     // State and room
     std::unique_ptr<IRoomState> currentState;
@@ -112,8 +120,8 @@ private:
     std::vector<size_t> guessedQueue;
 
     // Words
-    std::vector<std::string> wordsPool{MOCK_WORDS};
-    std::vector<std::string> backupWordsPool{MOCK_WORDS};
+    std::vector<std::string> wordsPool;
+    std::vector<std::string> backupWordsPool;
     std::vector<std::string> currentWordsChoices;
     std::string guessingWord;
 
@@ -130,7 +138,11 @@ private:
     std::condition_variable_any timerCv;
     std::atomic<int> timeLeft{0};
 
+    void initWordPool(std::vector<std::string> words);
+
     void roundCountdownWorker(const std::stop_token &stoken, int seconds);
+
+    void removePlayerAt(size_t idx);
 };
 
 #endif //GAMESERVER_ROOM_HPP

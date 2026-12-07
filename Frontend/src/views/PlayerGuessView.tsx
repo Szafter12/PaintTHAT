@@ -1,6 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import type { SendPacketFn } from '../types/websocket';
+import '../styles/menu.css';
+import '../styles/game.css';
 
 interface PlayerGuessViewProps {
   currentDrawer: string;
@@ -11,10 +13,37 @@ interface PlayerGuessViewProps {
 
 export function PlayerGuessView({ currentDrawer, isRoundActive, hasGuessed, sendPacket }: PlayerGuessViewProps) {
   const [guess, setGuess] = useState('');
+  const [almostWord, setAlmostWord] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isRoundActive || hasGuessed) {
+      setAlmostWord(null);
+    }
+  }, [isRoundActive, hasGuessed]);
+
+  useEffect(() => {
+    let timer: number | undefined;
+
+    const handleAlmost = (e: Event) => {
+      const detail = (e as CustomEvent<{ nickname?: string; guessWord?: string }>).detail;
+      setAlmostWord(detail?.guessWord || '');
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        setAlmostWord(null);
+      }, 4000);
+    };
+
+    window.addEventListener('guess-almost', handleAlmost);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('guess-almost', handleAlmost);
+    };
+  }, []);
 
   const submitGuess = () => {
     const trimmed = guess.trim();
     if (trimmed) {
+      setAlmostWord(null);
       sendPacket('SUBMIT_GUESS', { guess: trimmed });
       setGuess('');
     }
@@ -26,21 +55,20 @@ export function PlayerGuessView({ currentDrawer, isRoundActive, hasGuessed, send
 
   if (!isRoundActive) {
     return (
-      <div className="menu" style={{ textAlign: 'center', padding: '40px' }}>
+      <div className="menu player-screen">
         <h2>Zaraz zaczynamy!</h2>
-        <p style={{ fontSize: '24px', color: '#ff0055', margin: '20px 0' }}>
+        <p className="drawer-name">
           {currentDrawer} wybiera słowo...
         </p>
       </div>
     );
   }
 
-  // NOWE: Ekran sukcesu!
   if (hasGuessed) {
     return (
-      <div className="menu" style={{ textAlign: 'center', padding: '40px', backgroundColor: 'rgba(0, 255, 0, 0.1)' }}>
-        <h2 style={{ color: '#00ff00', fontSize: '36px', marginBottom: '20px' }}>Brawo!</h2>
-        <p style={{ fontSize: '22px', color: 'white' }}>
+      <div className="menu player-screen guess-success">
+        <h2 className="success-title">Brawo!</h2>
+        <p className="success-text">
           Odgadłeś hasło. Oczekiwanie na koniec rundy...
         </p>
       </div>
@@ -48,24 +76,42 @@ export function PlayerGuessView({ currentDrawer, isRoundActive, hasGuessed, send
   }
 
   return (
-    <div className="menu" style={{ textAlign: 'center', padding: '40px' }}>
-      <h3 style={{ color: '#aaa', marginBottom: '20px' }}>Obecnie rysuje: {currentDrawer}</h3>
-      
+    <div className="menu player-screen">
+      <h3 className="muted">Obecnie rysuje: {currentDrawer}</h3>
+
+      {almostWord !== null && (
+        <div
+          role="status"
+          style={{
+            backgroundColor: 'rgba(255, 193, 7, 0.18)',
+            border: '2px solid #ffc107',
+            color: '#ffd54f',
+            borderRadius: '12px',
+            padding: '12px 20px',
+            marginBottom: '16px',
+            fontSize: '20px',
+            fontWeight: 'bold',
+          }}
+        >
+          🔥 Prawie zgadłeś! {almostWord ? `„${almostWord}” jest bardzo blisko!` : 'Jesteś bardzo blisko!'}
+        </div>
+      )}
+
       <div className="control-group">
-        <label>Zgadnij hasło:</label>
-        <input 
-          type="text" 
-          className="game-input" 
-          placeholder="Wpisz hasło..." 
+        <label htmlFor="guess-input">Zgadnij hasło:</label>
+        <input
+          id="guess-input"
+          type="text"
+          className="game-input wide"
+          placeholder="Wpisz hasło..."
           value={guess}
           onChange={(e) => setGuess(e.target.value)}
           onKeyDown={handleKeyDown}
           autoComplete="off"
         />
       </div>
-      <button 
-        className="start-button" 
-        style={{ marginTop: '20px' }} 
+      <button
+        className="start-button guess-submit"
         onClick={submitGuess}
       ></button>
     </div>

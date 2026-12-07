@@ -4,6 +4,7 @@
 #include <nlohmann/json.hpp>
 #include <string>
 #include <vector>
+#include <algorithm>
 #include "Player.hpp"
 
 using json = nlohmann::json;
@@ -21,9 +22,21 @@ namespace Packet {
         };
     }
 
+    inline json makeKicked(std::string_view reason = "Host usunął Cię z pokoju.") {
+        return {
+            {"type", "KICKED"},
+            {
+                "payload", {
+                    {"reason", reason}
+                }
+            }
+        };
+    }
+
     inline json makeLobbyUpdate(std::string_view pin, const std::vector<Player> &players) {
         json playersArray = json::array();
         for (const auto &p: players) {
+            if (!p.getConn()) continue;
             playersArray.push_back({
                 {"nickname", p.getNick()},
                 {"points", p.getPoints()}
@@ -41,12 +54,14 @@ namespace Packet {
         };
     }
 
-    inline json makeChooseWord(const std::vector<std::string> &threeWords) {
+    inline json makeChooseWord(const std::vector<std::string> &threeWords, int currentRound, int maxRounds) {
         return {
             {"type", "CHOOSE_WORD"},
             {
                 "payload", {
-                    {"words", threeWords}
+                    {"words", threeWords},
+                    {"currentRound", currentRound},
+                    {"maxRounds", maxRounds}
                 }
             }
         };
@@ -61,12 +76,14 @@ namespace Packet {
         };
     }
 
-    inline json makeWaitingForWord(std::string_view drawerNick) {
+    inline json makeWaitingForWord(std::string_view drawerNick, int currentRound, int maxRounds) {
         return {
             {"type", "WAITING_FOR_WORD"},
             {
                 "payload", {
-                    {"drawer", drawerNick}
+                    {"drawer", drawerNick},
+                    {"currentRound", currentRound},
+                    {"maxRounds", maxRounds}
                 }
             }
         };
@@ -143,30 +160,16 @@ namespace Packet {
         };
     }
 
-    inline json makeDrawerSendStrokeToHost(int x, int y, int prevX, int prevY, std::string_view color, int size,
-                                           bool isEraser) {
-        return {
-            {"type", "DRAW_BROADCAST"},
-            {
-                "payload", {
-                    {"x", x},
-                    {"y", y},
-                    {"prevX", prevX},
-                    {"prevY", prevY},
-                    {"color", color},
-                    {"size", size},
-                    {"isEraser", isEraser}
-                }
-            }
-        };
-    }
-
-    inline json makeEndRound(const std::vector<Player> &players, std::string_view revealedWord) {
+    inline json makeEndRound(const std::vector<Player> &players, std::string_view revealedWord,
+                             int currentRound, int maxRounds, bool isLastTurn) {
         json playersArray = json::array();
+
         for (const auto &p: players) {
+            if (!p.getConn()) continue;
             playersArray.push_back({
                 {"nickname", p.getNick()},
-                {"points", p.getPoints()}
+                {"score", p.getPoints()},
+                {"roundScore", p.getPointsCurrentRound()}
             });
         }
 
@@ -174,14 +177,64 @@ namespace Packet {
             {"type", "ROUND_END"},
             {
                 "payload", {
-                    {
-                        "leaderboard", {
-
-                        }
-                    }
-
+                    {"word", std::string(revealedWord)},
+                    {"currentRound", currentRound},
+                    {"maxRounds", maxRounds},
+                    {"isLastTurn", isLastTurn},
+                    {"leaderboard", playersArray}
                 }
             }
+        };
+    }
+
+    inline json makePlayerCloseConnection(std::string_view playerNick) {
+        return {
+            {"type", "PLAYER_CLOSE"},
+            {
+                "payload", {
+                    {"playerNick", playerNick}
+                }
+            }
+        };
+    }
+
+    inline json makeGameSummary(const std::vector<Player> &players) {
+        std::vector<const Player *> sorted;
+
+        sorted.reserve(players.size());
+        for (const auto &p: players) {
+            if (!p.getConn()) continue;
+            sorted.push_back(&p);
+        }
+
+        std::sort(sorted.begin(), sorted.end(), [](const Player *a, const Player *b) {
+            return a->getPoints() > b->getPoints();
+        });
+
+        json leaderboard = json::array();
+        int place = 1;
+        for (const auto &p: sorted) {
+            leaderboard.push_back({
+                {"place", place++},
+                {"nickname", p->getNick()},
+                {"score", p->getPoints()}
+            });
+        }
+
+        return {
+            {"type", "GAME_OVER"},
+            {
+                "payload", {
+                    {"leaderboard", leaderboard}
+                }
+            }
+        };
+    }
+
+    inline json makeBackToLobby() {
+        return {
+            {"type", "BACK_TO_LOBBY"},
+            {"payload", json::object()}
         };
     }
 }
