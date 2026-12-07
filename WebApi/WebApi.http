@@ -1,0 +1,8 @@
+@Address = http://localhost:5098
+
+POST {{Address}}/api/rooms/create
+Content-Type: application/json
+
+
+
+###
