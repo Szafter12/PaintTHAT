@@ -7,7 +7,7 @@ std::string Helper::normalizeForComparison(std::string_view sv) {
         return static_cast<char>(std::tolower(c));
     });
 
-    static const std::vector<std::pair<std::string, std::string>> diacriticsMap = {
+    static const std::vector<std::pair<std::string, std::string> > diacriticsMap = {
         {"Ą", "a"}, {"ą", "a"}, {"Ć", "c"}, {"ć", "c"}, {"Ę", "e"}, {"ę", "e"},
         {"Ł", "l"}, {"ł", "l"}, {"Ń", "n"}, {"ń", "n"}, {"Ó", "o"}, {"ó", "o"},
         {"Ś", "s"}, {"ś", "s"}, {"Ź", "z"}, {"ź", "z"}, {"Ż", "z"}, {"ż", "z"}
@@ -20,6 +20,10 @@ std::string Helper::normalizeForComparison(std::string_view sv) {
             pos += ascii.length();
         }
     }
+
+    std::erase_if(s, [](unsigned char c) {
+        return std::isspace(c);
+    });
 
     return s;
 }

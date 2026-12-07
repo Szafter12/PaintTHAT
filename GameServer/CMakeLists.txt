@@ -70,6 +70,7 @@ include(GoogleTest)
 
 add_executable(unit_tests
         "tests/unit/test_player.cpp"
+        "tests/unit/test_guessing.cpp"
 )
 target_link_libraries(unit_tests PRIVATE
         GameServerCore
