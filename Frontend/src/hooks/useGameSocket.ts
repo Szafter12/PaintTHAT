@@ -11,6 +11,7 @@ interface UseGameSocketParams {
   onGameStarted: () => void;
   onPlayerGuessed: (nickname: string, earnedPoints: number) => void;
   onRoomError: (code: string, message: string) => void;
+  onUnexpectedDisconnect?: () => void;
 }
 
 export function useGameSocket({
@@ -21,8 +22,25 @@ export function useGameSocket({
   onGameStarted,
   onPlayerGuessed,
   onRoomError,
+  onUnexpectedDisconnect,
 }: UseGameSocketParams) {
   const wsRef = useRef<WebSocket | null>(null);
+  const intentionalCloseRef = useRef(false);
+
+  const callbacksRef = useRef({
+    onLobbyUpdate,
+    onGameStarted,
+    onPlayerGuessed,
+    onRoomError,
+    onUnexpectedDisconnect,
+  });
+  callbacksRef.current = {
+    onLobbyUpdate,
+    onGameStarted,
+    onPlayerGuessed,
+    onRoomError,
+    onUnexpectedDisconnect,
+  };
 
   const sendPacket = useCallback(
     <T extends ClientPacketType>(type: T, payload: ClientPacketMap[T]) => {
@@ -34,6 +52,7 @@ export function useGameSocket({
   );
 
   const closeSocket = useCallback(() => {
+    intentionalCloseRef.current = true;
     if (wsRef.current) {
       wsRef.current.close();
       wsRef.current = null;
@@ -44,8 +63,15 @@ export function useGameSocket({
     if (!roomCode || !userRole) return;
     if (userRole === 'player' && !playerData?.nickname) return;
 
+    intentionalCloseRef.current = false;
     const ws = new WebSocket(API_CONFIG.CPP_WS_URL);
     wsRef.current = ws;
+
+    const pingInterval = window.setInterval(() => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'PING', pin: roomCode, payload: {} }));
+      }
+    }, 15000);
 
     ws.onopen = () => {
       console.log(`Połączono z GameServer C++ jako ${userRole}`);
@@ -65,21 +91,24 @@ export function useGameSocket({
         console.log('C++ wysłał:', data);
 
         switch (data.type) {
+          case 'PONG':
+            break;
+
           case 'LOBBY_UPDATE':
-            onLobbyUpdate(data.payload.players || []);
+            callbacksRef.current.onLobbyUpdate(data.payload.players || []);
             break;
           case 'GAME_STARTED':
-            onGameStarted();
+            callbacksRef.current.onGameStarted();
             break;
             
           // C++ wysyła CHOOSE_WORD (tylko do Rysownika, z listą słów)
           case 'CHOOSE_WORD':
-            window.dispatchEvent(new CustomEvent('choose-word', { detail: data.payload.words }));
+            window.dispatchEvent(new CustomEvent('choose-word', { detail: data.payload }));
             break;
             
           // C++ wysyła WAITING_FOR_WORD (do zgadujących, podaje tylko nick)
           case 'WAITING_FOR_WORD':
-            window.dispatchEvent(new CustomEvent('waiting-for-word', { detail: data.payload.drawer }));
+            window.dispatchEvent(new CustomEvent('waiting-for-word', { detail: data.payload }));
             break;
             
           case 'TIME_LEFT':
@@ -87,7 +116,11 @@ export function useGameSocket({
             break;
             
           case 'PLAYER_GUESSED_CORRECTLY':
-            onPlayerGuessed(data.payload.nickname, data.payload.pointAwarded);
+            callbacksRef.current.onPlayerGuessed(
+              data.payload.nickname,
+              data.payload.pointAwarded,
+              data.payload.totalPoints
+            );
             break;
 
           // NOWE: Błędne zgadnięcia lub literówki (przekazujemy do App.tsx)
@@ -125,7 +158,7 @@ export function useGameSocket({
             break;
 
           case 'ERROR':
-            onRoomError(data.payload.code, data.payload.message);
+            callbacksRef.current.onRoomError(data.payload.code, data.payload.message);
             break;
         }
       } catch (err) {
@@ -134,10 +167,15 @@ export function useGameSocket({
     };
 
     ws.onclose = () => {
-      console.log('Rozłączono z GameServerem.');
+      window.clearInterval(pingInterval);
+      if (!intentionalCloseRef.current && callbacksRef.current.onUnexpectedDisconnect) {
+        callbacksRef.current.onUnexpectedDisconnect();
+      }
     };
 
     return () => {
+      window.clearInterval(pingInterval);
+      intentionalCloseRef.current = true;
       if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
         ws.close();
       }

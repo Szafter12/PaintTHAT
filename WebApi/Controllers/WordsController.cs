@@ -1,3 +1,7 @@
+
+﻿using Microsoft.AspNetCore.Cors.Infrastructure;
+
+
 using Microsoft.AspNetCore.Mvc;
 using WebApi.Services;
 

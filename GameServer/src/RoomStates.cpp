@@ -30,15 +30,20 @@ void LobbyState::handlePacket(Room &room, crow::websocket::connection &conn, con
         }
 
         room.setupRoom(packet);
-        room.prepareNewRoundQueue();
         room.broadcastAll(Packet::makeGameStarted());
         room.changeState(std::make_unique<RoundStartState>());
     }
 }
 
 void RoundStartState::onEnter(Room &room) {
-    room.nextRound();
-    if (room.is_drawStackEmpty()) room.prepareNewRoundQueue();
+    if (room.is_drawStackEmpty()) {
+        if (room.getCurrentRound() >= room.getMaxRounds()) {
+            room.changeState(std::make_unique<EndGameState>());
+            return;
+        }
+        room.prepareNewRoundQueue();
+        room.nextRound();
+    }
 
     const Player *drawer = room.popNextDrawer();
     if (!drawer) {
@@ -48,10 +53,10 @@ void RoundStartState::onEnter(Room &room) {
 
     std::vector<std::string> threeWords = room.drawThreeWordsFromPool();
 
-    json packetToDrawer = Packet::makeChooseWord(threeWords);
+    json packetToDrawer = Packet::makeChooseWord(threeWords, room.getCurrentRound(), room.getMaxRounds());
     room.sendJson(drawer->getConn(), packetToDrawer);
 
-    json packetToOthers = Packet::makeWaitingForWord(drawer->getNick());
+    json packetToOthers = Packet::makeWaitingForWord(drawer->getNick(), room.getCurrentRound(), room.getMaxRounds());
     room.broadcastExcept(drawer->getConn(), packetToOthers);
     if (room.getHostConn()) {
         room.sendJson(room.getHostConn(), packetToOthers);
@@ -76,7 +81,6 @@ void WhileRoundState::onEnter(Room &room) {
 
 void WhileRoundState::handlePacket(Room &room, crow::websocket::connection &conn, const json &packet) {
     std::string type = packet.at("type");
-
     if (type == "SUBMIT_GUESS" && room.getCurrentDrawer() && &conn != room.getCurrentDrawer()->getConn()) {
         Player *guesser = room.getPlayerByConn(&conn);
         if (!guesser) return;
@@ -122,7 +126,15 @@ void WhileRoundState::handlePacket(Room &room, crow::websocket::connection &conn
 }
 
 void RoundEndState::onEnter(Room &room) {
-    room.broadcastAll(Packet::makeEndRound(room.getPlayers(), room.getSecretWord()));
+    bool isLastTurn = room.is_drawStackEmpty() && (room.getCurrentRound() >= room.getMaxRounds());
+
+    room.broadcastAll(Packet::makeEndRound(
+        room.getPlayers(),
+        room.getSecretWord(),
+        room.getCurrentRound(),
+        room.getMaxRounds(),
+        isLastTurn
+    ));
     std::ranges::for_each(room.getPlayers(), [](auto &player) { player.resetCurrentRoundPoints(); });
 }
 
@@ -130,7 +142,7 @@ void RoundEndState::handlePacket(Room &room, crow::websocket::connection &conn, 
     std::string type = packet.at("type");
 
     if (type == "NEXT_ROUND" && &conn == room.getHostConn()) {
-        if (room.getCurrentRound() >= room.getMaxRounds()) {
+        if (room.is_drawStackEmpty() && room.getCurrentRound() >= room.getMaxRounds()) {
             room.changeState(std::make_unique<EndGameState>());
         } else {
             room.changeState(std::make_unique<RoundStartState>());

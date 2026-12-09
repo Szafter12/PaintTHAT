@@ -32,5 +32,19 @@ export interface ChatMessage {
   id: number;
   nickname: string;
   text: string;
-  type: 'miss' | 'almost' | 'correct';
+  type: 'miss' | 'almost' | 'correct' | 'system';
+}
+
+export interface RoundResultPlayer {
+  nickname: string;
+  avatar?: string;
+  score: number;
+  roundScore: number;
+}
+
+export interface FinalResultPlayer {
+  place: number;
+  nickname: string;
+  avatar?: string;
+  score: number;
 }
