@@ -1,8 +1,7 @@
-<<<<<<< HEAD
+
 ﻿namespace WebApi.Models;
-=======
-namespace WebApi.Models;
->>>>>>> origin/master
+
+
 
 public class Word
 {
