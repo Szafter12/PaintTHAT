@@ -1,23 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
-import type { PlayerInfo, ChatMessage } from '../types/game'; 
-import type { SendPacketFn } from '../types/websocket';
+import type { PlayerInfo, ChatMessage, RoundResultPlayer } from '../types/game';
+import type { DrawPoint, SendPacketFn } from '../types/websocket';
 import '../styles/game.css';
 
 interface HostGameViewProps {
   roomCode: string;
-  nickname: string; 
-  avatar: string;   
+  nickname: string;
+  avatar: string;
   players: PlayerInfo[];
   currentDrawer: string | null;
   isRoundActive: boolean;
   timeLeft: number;
   chatMessages: ChatMessage[];
+  currentRound: number;
+  maxRounds: number;
   sendPacket: SendPacketFn;
   onLeave: () => void;
 }
 
-// Avatar z zabezpieczeniem: gdy src jest pusty albo się nie ładuje,
-// pokazujemy kółko z pierwszą literą nicka zamiast zepsutego obrazka.
 function ScoreAvatar({ src, nickname }: { src?: string; nickname: string }) {
   const [failed, setFailed] = useState(false);
 
@@ -42,22 +42,53 @@ function ScoreAvatar({ src, nickname }: { src?: string; nickname: string }) {
       src={src}
       alt={nickname}
       className="avatar-round lg"
-      onError={() => {
-        console.warn('Nie załadowano avatara gracza', nickname, '→ src =', src);
-        setFailed(true);
-      }}
+      style={avatarStyle}
+      onError={() => setFailed(true)}
     />
   );
 }
 
-export function HostGameView({ players, currentDrawer, isRoundActive, timeLeft, chatMessages }: HostGameViewProps) {
+export function HostGameView({
+  players,
+  currentDrawer,
+  isRoundActive,
+  timeLeft,
+  chatMessages,
+  currentRound,
+  maxRounds,
+  sendPacket,
+}: HostGameViewProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const chatBottomRef = useRef<HTMLDivElement>(null);
   const [showStart, setShowStart] = useState(false);
+  const [roundEndData, setRoundEndData] = useState<{
+    word: string;
+    isLastTurn: boolean;
+    leaderboard: RoundResultPlayer[];
+  } | null>(null);
 
-  // Krótki napis „START!” w chwili, gdy zaczyna się rysowanie
+  const clearCanvasBoard = () => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+  };
+
+  useEffect(() => {
+    chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [chatMessages]);
+
+  useEffect(() => {
+    setRoundEndData(null);
+    clearCanvasBoard();
+  }, [currentRound, currentDrawer]);
+
   useEffect(() => {
     if (!isRoundActive) return;
+    setRoundEndData(null);
+    clearCanvasBoard();
     setShowStart(true);
     const t = window.setTimeout(() => setShowStart(false), 1400);
     return () => window.clearTimeout(t);
@@ -105,7 +136,6 @@ export function HostGameView({ players, currentDrawer, isRoundActive, timeLeft, 
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    // Rysowanie z pominięciem Reacta (60 FPS)
     const handleStroke = (e: CustomEvent) => {
       const { x, y, prevX, prevY, color, size, isEraser, points } = e.detail as {
         x: number;
@@ -123,44 +153,73 @@ export function HostGameView({ players, currentDrawer, isRoundActive, timeLeft, 
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         return;
       }
-      
-      const realX = x * canvas.width;
-      const realY = y * canvas.height;
-      const realPrevX = prevX * canvas.width;
-      const realPrevY = prevY * canvas.height;
 
-      ctx.lineWidth = size;
+      const scaledSize = size * (canvas.width / 800);
+      ctx.lineWidth = scaledSize;
       ctx.lineCap = 'round';
-      
+      ctx.lineJoin = 'round';
+
       if (isEraser) {
         ctx.globalCompositeOperation = 'destination-out';
+        ctx.strokeStyle = '#000000';
+        ctx.fillStyle = '#000000';
       } else {
         ctx.globalCompositeOperation = 'source-over';
         ctx.strokeStyle = color;
+        ctx.fillStyle = color;
       }
 
-      ctx.beginPath();
-      // Startujemy od poprzedniego punktu (z C++) i rysujemy do obecnego
-      ctx.moveTo(realPrevX, realPrevY);
-      ctx.lineTo(realX, realY);
-      ctx.stroke();
+      if (Array.isArray(points) && points.length >= 2) {
+        const firstX = points[0].x * canvas.width;
+        const firstY = points[0].y * canvas.height;
+        const lastX = points[points.length - 1].x * canvas.width;
+        const lastY = points[points.length - 1].y * canvas.height;
+
+        if (points.length === 2 && firstX === lastX && firstY === lastY) {
+          ctx.beginPath();
+          ctx.arc(firstX, firstY, scaledSize / 2, 0, Math.PI * 2);
+          ctx.fill();
+          return;
+        }
+
+        ctx.beginPath();
+        ctx.moveTo(firstX, firstY);
+        for (let i = 1; i < points.length; i++) {
+          ctx.lineTo(points[i].x * canvas.width, points[i].y * canvas.height);
+        }
+        ctx.stroke();
+      } else {
+        const realX = x * canvas.width;
+        const realY = y * canvas.height;
+        const realPrevX = prevX * canvas.width;
+        const realPrevY = prevY * canvas.height;
+
+        ctx.beginPath();
+        ctx.moveTo(realPrevX, realPrevY);
+        ctx.lineTo(realX, realY);
+        ctx.stroke();
+      }
     };
 
     const handleClear = () => {
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      clearCanvasBoard();
     };
 
     window.addEventListener('draw-broadcast', handleStroke as EventListener);
     window.addEventListener('clear-canvas', handleClear);
 
     return () => {
-      // POPRAWKA: wcześniej było addEventListener (wyciek listenerów)
       window.removeEventListener('draw-broadcast', handleStroke as EventListener);
       window.removeEventListener('clear-canvas', handleClear);
     };
   }, []);
 
-  // POPRAWKA: kopia tablicy, żeby nie mutować propsów
+  const handleNextRound = () => {
+    setRoundEndData(null);
+    clearCanvasBoard();
+    sendPacket('NEXT_ROUND', {});
+  };
+
   const sortedPlayers = [...players].sort((a, b) => b.points - a.points);
   const drawerLabel = currentDrawer || 'Rysownik';
 
@@ -306,8 +365,8 @@ export function HostGameView({ players, currentDrawer, isRoundActive, timeLeft, 
                   ? `${drawerLabel} wybiera słowo...`
                   : `Rysuje: ${drawerLabel}`}
               </h2>
-              <h2 className={`game-timer ${timeLeft <= 10 ? 'low' : ''}`}>
-                ⏱ {timeLeft}s
+              <h2 className={`game-timer ${timeLeft <= 10 && !roundEndData ? 'low' : ''}`}>
+                Runda {currentRound}/{maxRounds} &nbsp;|&nbsp; ⏱ {timeLeft}s
               </h2>
             </div>
 
@@ -485,7 +544,6 @@ export function HostGameView({ players, currentDrawer, isRoundActive, timeLeft, 
           <div ref={chatBottomRef} />
         </div>
       </aside>
-
     </div>
   );
 }

@@ -9,7 +9,9 @@ import type {
   PlayerInfo,
   PlayerSession,
   UserRole,
-  ChatMessage
+  ChatMessage,
+  RoundResultPlayer,
+  FinalResultPlayer,
 } from './types/game';
 import { MenuView } from './views/MenuView';
 import { HostLobbyView } from './views/HostLobbyView';
@@ -35,20 +37,19 @@ export function App() {
   const [roundTimeLeft, setRoundTimeLeft] = useState<number>(0);
   const [isRoundActive, setIsRoundActive] = useState(false);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [currentRound, setCurrentRound] = useState<number>(1);
+  const [maxRounds, setMaxRounds] = useState<number>(3);
+  const [playerRoundEndWord, setPlayerRoundEndWord] = useState<string | null>(null);
   const [lastSettings, setLastSettings] = useState<
     { maxRounds: number; roundTime: number; customWords: string[] } | undefined
   >(undefined);
 
-  // Licznik rund (jedna runda = jedno rysowanie) – do wykrycia końca gry po stronie hosta
-  const roundsPlayedRef = useRef(0);
-  const maxRoundsRef = useRef(0);
   const userRoleRef = useRef<UserRole | null>(null);
   userRoleRef.current = userRole;
   const playerNicknameRef = useRef('');
   playerNicknameRef.current = playerData?.nickname || '';
-  const roundStartedRef = useRef(false); // czy w tej rundzie zabrzmiał już dźwięk startu
+  const roundStartedRef = useRef(false);
 
-  // Koniec gry: ROUND_END ostatniej rundy albo pakiet GAME_OVER z serwera
   useEffect(() => {
     const handleRoundEnd = (e: Event) => {
       const detail = (
@@ -64,13 +65,18 @@ export function App() {
       if (typeof detail?.currentRound === 'number') setCurrentRound(detail.currentRound);
       if (typeof detail?.maxRounds === 'number') setMaxRounds(detail.maxRounds);
 
-    const finishGame = () => {
-      window.clearTimeout(timer);
-      // Chwila na obejrzenie ostatniego rysunku, potem ekran wyników
-      timer = window.setTimeout(() => {
-        setIsRoundActive(false);
-        setCurrentView(userRoleRef.current === 'host' ? 'hostResults' : 'playerRoom');
-      }, 2000);
+      if (detail?.leaderboard && Array.isArray(detail.leaderboard)) {
+        setConnectedPlayers((prev) =>
+          prev.map((p) => {
+            const entry = detail.leaderboard!.find((item) => item.nickname === p.nickname);
+            return entry ? { ...p, points: entry.score } : p;
+          })
+        );
+      }
+
+      if (userRoleRef.current === 'player') {
+        setPlayerRoundEndWord(detail?.word || '');
+      }
     };
 
     const handleGameOver = (e: Event) => {
@@ -122,11 +128,14 @@ export function App() {
     };
 
     window.addEventListener('round-end', handleRoundEnd);
-    window.addEventListener('game-over', finishGame);
+    window.addEventListener('game-over', handleGameOver);
+    window.addEventListener('back-to-lobby', handleBackToLobbyEvent);
+    window.addEventListener('drawer-quit', handleDrawerQuit);
     return () => {
-      window.clearTimeout(timer);
       window.removeEventListener('round-end', handleRoundEnd);
-      window.removeEventListener('game-over', finishGame);
+      window.removeEventListener('game-over', handleGameOver);
+      window.removeEventListener('back-to-lobby', handleBackToLobbyEvent);
+      window.removeEventListener('drawer-quit', handleDrawerQuit);
     };
   }, []);
 
@@ -149,7 +158,7 @@ export function App() {
       }
 
       setChatMessages([]);
-      setConnectedPlayers(prev => prev.map(p => ({ ...p, isGuessed: false })));
+      setConnectedPlayers((prev) => prev.map((p) => ({ ...p, isGuessed: false })));
     };
 
     const handleWaitingForWord = (e: Event) => {
@@ -250,19 +259,24 @@ export function App() {
 
     if (roomId && pathname.includes('room')) {
       setRoomCode(roomId);
-      if (pathname.includes('host-room')) {
-        setUserRole('host');
-        setCurrentView('host');
-      } else if (pathname.includes('room')) {
-        setUserRole('player');
-        setCurrentView('player');
-      }
+      setUserRole('player');
+      setCurrentView('player');
     }
   }, []);
 
   const handleLobbyUpdate = useCallback(
     (players: PlayerInfo[]) => {
-      setConnectedPlayers(players);
+      setConnectedPlayers((prev) =>
+        players.map((sp) => {
+          const existing = prev.find((p) => p.nickname === sp.nickname);
+          return {
+            ...sp,
+            avatar: sp.avatar || existing?.avatar || '',
+            isGuessed: existing?.isGuessed ?? false,
+            isDrawer: existing?.isDrawer ?? false,
+          };
+        })
+      );
       setCurrentView((prevView) => {
         if (prevView === 'player' && roomCode) {
           window.history.pushState({}, '', `/room?id=${roomCode}`);
@@ -370,7 +384,6 @@ export function App() {
   };
 
   const handleStartGame = (settings: GameSettings) => {
-    // customWords to dane tylko dla frontendu – serwer dostaje dotychczasowy pakiet
     const { customWords, ...packet } = settings;
     setLastSettings({
       maxRounds: settings.maxRounds,
@@ -386,36 +399,26 @@ export function App() {
     sendPacket('START_GAME', packet);
   };
 
-  // Ekran wyników → ustawienia pokoju (można zacząć jeszcze raz)
   const handleBackToLobby = () => {
-    roundsPlayedRef.current = 0;
+    sendPacket('BACK_TO_LOBBY', {});
+    setCurrentRound(1);
     setChatMessages([]);
     setCurrentDrawer(null);
     setWordOptions([]);
     setIsRoundActive(false);
     setRoundTimeLeft(0);
+    setPlayerRoundEndWord(null);
     setConnectedPlayers((prev) =>
       prev.map((p) => ({ ...p, points: 0, isGuessed: false, isDrawer: false }))
     );
     setCurrentView('host');
   };
 
-  const handleLeaveRoom = () => {
-    closeSocket();
-    window.history.pushState({}, '', '/');
-    setRoomCode(null);
-    setUserRole(null);
-    setConnectedPlayers([]);
-    setCurrentView('menu');
-  };
-
-  // Host usuwa gracza z lobby (serwer powinien rozłączyć gracza i wysłać KICKED)
   const handleKickPlayer = (nickname: string) => {
     sendPacket('KICK_PLAYER', { nickname });
     setConnectedPlayers((prev) => prev.filter((p) => p.nickname !== nickname));
   };
 
-  // Gracz dostał informację, że host go usunął
   useEffect(() => {
     const handleKicked = () => {
       if (userRoleRef.current !== 'player') return;
@@ -424,9 +427,10 @@ export function App() {
     };
     window.addEventListener('kicked', handleKicked);
     return () => window.removeEventListener('kicked', handleKicked);
-  }, []);
+  }, [handleLeaveRoom]);
 
-  const hasLocalPlayerGuessed = connectedPlayers.find(p => p.nickname === playerData?.nickname)?.isGuessed || false;
+  const hasLocalPlayerGuessed =
+    connectedPlayers.find((p) => p.nickname === playerData?.nickname)?.isGuessed || false;
 
   return (
     <>
@@ -524,6 +528,8 @@ export function App() {
           isRoundActive={isRoundActive}
           timeLeft={roundTimeLeft}
           chatMessages={chatMessages}
+          currentRound={Math.max(1, currentRound)}
+          maxRounds={maxRounds}
           sendPacket={sendPacket}
           onLeave={handleLeaveRoom}
         />
@@ -535,7 +541,6 @@ export function App() {
 
       {userRole === 'host' && currentView !== 'menu' && <SoundToggle />}
 
-      {/* Okno komunikatów (zamiast alert()) – musi być zamontowane raz, na wierzchu */}
       <NoticeHost />
     </>
   );
