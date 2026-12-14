@@ -1,184 +1,333 @@
-import { useState } from 'react';
-import { ASSETS } from '../assets';
-import { signInWithGoogle } from '../api/googleAuth';
+import { useEffect, useState, type FormEvent } from 'react';
+import {
+  loginHostRequest,
+  registerHostRequest,
+  type AuthHostProfile,
+} from '../api/authApi';
 import { showNotice } from '../hooks/notice';
-import '../styles/menu.css';
-import '../styles/game.css';
 
 interface MenuViewProps {
   onHOST: (username: string, avatar: string) => void;
-  onPLAYER: (roomCode: string, avatar: string) => void;
+  onSwitchToPlayer: () => void;
+  authUser?: AuthHostProfile | null;
+  isAuthLoading?: boolean;
+  onAuthSuccess?: (user: AuthHostProfile) => void;
+  onAccountLogout?: () => void;
 }
 
-type MenuSection = 'main' | 'host' | 'signin' | 'signup';
+function checkIsMobilePhone(): boolean {
+  if (typeof window === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  const isPhoneUserAgent =
+    /Android.*Mobile|iPhone|iPod|Windows Phone|BlackBerry|IEMobile|Opera Mini/i.test(ua);
+  const isSmallViewport = window.innerWidth < 768;
+  return isPhoneUserAgent || isSmallViewport;
+}
 
-export function MenuView({ onHOST, onPLAYER }: MenuViewProps) {
-  const [index, setIndex] = useState<number>(0);
-  const [activeSection, setActiveSection] = useState<MenuSection>('main');
+export function MenuView({
+  onHOST,
+  onSwitchToPlayer,
+  authUser = null,
+  isAuthLoading = false,
+  onAuthSuccess,
+  onAccountLogout,
+}: MenuViewProps) {
+  const [isMobileBlocked, setIsMobileBlocked] = useState<boolean>(() => checkIsMobilePhone());
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const [username, setUsername] = useState<string>('');
-  const [password, setPassword] = useState<string>('');
+  useEffect(() => {
+    const handleResize = () => {
+      setIsMobileBlocked(checkIsMobilePhone());
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
 
-  const [googleBusy, setGoogleBusy] = useState<boolean>(false);
+  const handleAuthSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
 
-  const avatars = ASSETS.avatars;
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !password) {
+      setErrorMsg('Podaj adres email oraz hasło.');
+      return;
+    }
 
-  // Logowanie / rejestracja przez Google (okno popup Google Identity Services).
-  const handleGoogle = async (mode: 'signin' | 'signup') => {
-    if (googleBusy) return;
-    setGoogleBusy(true);
+    if (authMode === 'register' && password !== confirmPassword) {
+      setErrorMsg('Hasła nie są identyczne.');
+      return;
+    }
+
+    setIsSubmitting(true);
     try {
-      const profile = await signInWithGoogle(mode);
-      onHOST(profile.name || profile.email, avatars[index]);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Nie udało się zalogować przez Google.';
-      showNotice(message, { title: 'Google' });
+      if (authMode === 'register') {
+        await registerHostRequest(trimmedEmail, password, confirmPassword);
+        showNotice('Konto zostało utworzone. Zalogowano automatycznie.', {
+          title: 'Rejestracja udana',
+          type: 'info',
+        });
+      }
+
+      const profile = await loginHostRequest(trimmedEmail, password);
+      onAuthSuccess?.(profile);
+      setPassword('');
+      setConfirmPassword('');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Wystąpił błąd autoryzacji.';
+      setErrorMsg(msg);
     } finally {
-      setGoogleBusy(false);
+      setIsSubmitting(false);
     }
   };
 
-  const avatarPicker = (
-    <div className="avatar-selection">
-      <button
-        className="left-avatar-btn"
-        onClick={() => setIndex((index - 1 + avatars.length) % avatars.length)}
-      />
-      <div className="avatar-display">
-        <img src={avatars[index]} alt="Avatar" className="avatar" />
-      </div>
-      <button
-        className="right-avatar-btn"
-        onClick={() => setIndex((index + 1) % avatars.length)}
-      />
-    </div>
-  );
-
-  // ---------------------------------------------------------
-  // MENU GŁÓWNE
-  // ---------------------------------------------------------
-  if (activeSection === 'main') {
+  if (isMobileBlocked) {
     return (
-      <div className="menu">
-        <img src={ASSETS.logo} alt="Logo" className="logo" />
-
-        {avatarPicker}
-
-        <div className="menu-buttons">
-          <button className="host-button" onClick={() => setActiveSection('host')} />
-          <button className="player-button" onClick={() => onPLAYER('', avatars[index])} />
-        </div>
+      <div
+        className="menu"
+        style={{
+          minHeight: '100vh',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: '24px',
+          boxSizing: 'border-box',
+        }}
+      >
+        <section
+          className="panel"
+          style={{
+            width: '100%',
+            maxWidth: '420px',
+            padding: '28px',
+            textAlign: 'center',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '16px',
+          }}
+        >
+          <div style={{ fontSize: '42px' }}>🖥️</div>
+          <h2 style={{ margin: 0 }}>Panel Hosta wymaga większego ekranu</h2>
+          <p style={{ color: '#cbd5e1', fontSize: '15px', lineHeight: 1.5, margin: 0 }}>
+            Hostowanie rozgrywki (tablica do rysowania, kod QR i tabela wyników) nie jest
+            dostępne na telefonie. Uruchom adres <strong>/host</strong> na komputerze, laptopie
+            lub telewizorze.
+          </p>
+          <button
+            type="button"
+            className="game-btn"
+            style={{ width: '100%', padding: '14px', fontSize: '17px', cursor: 'pointer' }}
+            onClick={onSwitchToPlayer}
+          >
+            Dołącz do gry jako Gracz
+          </button>
+        </section>
       </div>
     );
   }
 
-  // ---------------------------------------------------------
-  // HOST: wybór logowania.
-  // Po lewej Sign in / Sign up (aktywny przycisk świeci grafiką „hover”),
-  // po prawej: avatar albo formularz logowania / rejestracji.
-  // ---------------------------------------------------------
-  const isSignin = activeSection === 'signin';
-  const isSignup = activeSection === 'signup';
-
   return (
-    <div className="host-choice">
-      <img src={ASSETS.logo} alt="Logo" className="host-choice-logo" />
+    <div
+      className="menu"
+      style={{
+        minHeight: '100vh',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: '24px',
+        boxSizing: 'border-box',
+      }}
+    >
+      <section
+        className="panel"
+        style={{
+          width: '100%',
+          maxWidth: '460px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '18px',
+          padding: '32px',
+        }}
+      >
+        <div style={{ textAlign: 'center' }}>
+          <h2 style={{ margin: '0 0 6px 0' }}>Panel Hosta</h2>
+          <p style={{ margin: 0, color: '#94a3b8', fontSize: '14px' }}>
+            Zaloguj się, aby utworzyć pokój i zapisywać historię gier
+          </p>
+        </div>
 
-      <div className="host-choice-buttons">
-        <button
-          className={`signin-button ${isSignin ? 'active' : ''}`}
-          onClick={() => setActiveSection('signin')}
-        />
-        <button
-          className={`signup-button ${isSignup ? 'active' : ''}`}
-          onClick={() => setActiveSection('signup')}
-        />
-      </div>
-
-      <div className="host-choice-content">
-        {activeSection === 'host' && avatarPicker}
-
-        {isSignin && (
-          <div id="login-section-host" className="auth-section">
-            <div className="control-group">
-              <label htmlFor="username">Nick/Email:</label>
-              <input
-                type="text"
-                id="username"
-                className="game-input"
-                placeholder="Wpisz nick..."
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-              />
+        {isAuthLoading ? (
+          <p style={{ color: '#aaa', textAlign: 'center' }}>Sprawdzanie sesji...</p>
+        ) : authUser ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            <div
+              style={{
+                padding: '14px',
+                borderRadius: '10px',
+                background: 'rgba(0, 230, 118, 0.12)',
+                border: '1px solid rgba(0, 230, 118, 0.4)',
+              }}
+            >
+              <div style={{ fontSize: '13px', color: '#94a3b8' }}>Zalogowano jako:</div>
+              <div style={{ fontSize: '18px', fontWeight: 700, color: '#fff', marginTop: '4px' }}>
+                {authUser.email}
+              </div>
             </div>
-            <div className="control-group">
-              <label htmlFor="password">Hasło:</label>
+
+            <button
+              type="button"
+              className="game-btn"
+              style={{ width: '100%', padding: '14px', fontSize: '18px', cursor: 'pointer' }}
+              onClick={() => onHOST(authUser.email, '')}
+            >
+              Utwórz pokój
+            </button>
+
+            <button
+              type="button"
+              onClick={onAccountLogout}
+              style={{
+                background: 'transparent',
+                border: '1px solid rgba(255, 255, 255, 0.25)',
+                color: '#cbd5e1',
+                padding: '10px',
+                borderRadius: '8px',
+                cursor: 'pointer',
+              }}
+            >
+              Wyloguj się z konta
+            </button>
+          </div>
+        ) : (
+          <>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode('login');
+                  setErrorMsg(null);
+                }}
+                style={{
+                  flex: 1,
+                  padding: '10px',
+                  borderRadius: '8px',
+                  border: 'none',
+                  cursor: 'pointer',
+                  fontWeight: 700,
+                  background: authMode === 'login' ? '#ffd800' : 'rgba(255,255,255,0.1)',
+                  color: authMode === 'login' ? '#111' : '#fff',
+                }}
+              >
+                Logowanie
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode('register');
+                  setErrorMsg(null);
+                }}
+                style={{
+                  flex: 1,
+                  padding: '10px',
+                  borderRadius: '8px',
+                  border: 'none',
+                  cursor: 'pointer',
+                  fontWeight: 700,
+                  background: authMode === 'register' ? '#ffd800' : 'rgba(255,255,255,0.1)',
+                  color: authMode === 'register' ? '#111' : '#fff',
+                }}
+              >
+                Rejestracja
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleAuthSubmit}
+              style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}
+            >
+              <input
+                type="email"
+                className="game-input"
+                placeholder="Adres email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+              />
+
               <input
                 type="password"
-                id="password"
                 className="game-input"
-                placeholder="Wpisz hasło..."
+                placeholder="Hasło (min. 6 znaków)"
+                minLength={6}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
+                required
               />
-            </div>
-            <div className="menu-buttons">
-              <button className="return-button" onClick={() => setActiveSection('host')} />
+
+              {authMode === 'register' && (
+                <input
+                  type="password"
+                  className="game-input"
+                  placeholder="Powtórz hasło"
+                  minLength={6}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  required
+                />
+              )}
+
+              {errorMsg && (
+                <div
+                  style={{
+                    color: '#ff6b6b',
+                    background: 'rgba(255, 107, 107, 0.12)',
+                    padding: '10px',
+                    borderRadius: '8px',
+                    fontSize: '14px',
+                  }}
+                >
+                  {errorMsg}
+                </div>
+              )}
+
               <button
-                className="google-button"
-                disabled={googleBusy}
-                onClick={() => handleGoogle('signin')}
+                type="submit"
+                className="game-btn"
+                disabled={isSubmitting}
+                style={{ width: '100%', padding: '12px', fontSize: '17px', cursor: 'pointer' }}
               >
-                {googleBusy ? '...' : 'Sign in with Google'}
+                {isSubmitting
+                  ? 'Przetwarzanie...'
+                  : authMode === 'login'
+                  ? 'Zaloguj się'
+                  : 'Zarejestruj i zaloguj'}
               </button>
-              <button className="signin-button" onClick={() => onHOST(username || 'Gracz', avatars[index])} />
-            </div>
-          </div>
+            </form>
+          </>
         )}
 
-        {isSignup && (
-          <div id="register-section-host" className="auth-section">
-            <div className="control-group">
-              <label htmlFor="signup-username">Nick/Email:</label>
-              <input
-                type="text"
-                id="signup-username"
-                className="game-input"
-                placeholder="Wpisz nick..."
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-              />
-            </div>
-            <div className="control-group">
-              <label htmlFor="signup-password">Hasło:</label>
-              <input
-                type="password"
-                id="signup-password"
-                className="game-input"
-                placeholder="Wpisz hasło..."
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
-            </div>
-            <div className="menu-buttons">
-              <button className="return-button" onClick={() => setActiveSection('host')} />
-              <button
-                className="google-button"
-                disabled={googleBusy}
-                onClick={() => handleGoogle('signup')}
-              >
-                {googleBusy ? '...' : 'Sign up with Google'}
-              </button>
-              <button className="signup-button" onClick={() => onHOST(username || 'NowyGracz', avatars[index])} />
-            </div>
-          </div>
-        )}
-      </div>
-
-      <button
-        className="return-button host-choice-return"
-        onClick={() => setActiveSection('main')}
-      />
+        <div style={{ textAlign: 'center', marginTop: '4px' }}>
+          <button
+            type="button"
+            onClick={onSwitchToPlayer}
+            style={{
+              background: 'none',
+              border: 'none',
+              color: '#94a3b8',
+              textDecoration: 'underline',
+              cursor: 'pointer',
+              fontSize: '13px',
+            }}
+          >
+            Chcesz dołączyć do gry jako gracz? Przejdź na stronę główną
+          </button>
+        </div>
+      </section>
     </div>
   );
 }

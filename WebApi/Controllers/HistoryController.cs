@@ -1,3 +1,5 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using WebApi.DTOs;
 using WebApi.Services;
@@ -29,10 +31,20 @@ public class HistoryController : ControllerBase
         }
     }
 
+    [Authorize]
     [HttpGet]
-    public async Task<ActionResult<List<GameHistoryDto>>> GetHistory([FromQuery] string? hostUsername = null)
+    public async Task<ActionResult<List<GameHistoryDto>>> GetHistory()
     {
-        var history = await _gameService.GetGamesHistoryAsync(hostUsername);
+        var userIdRaw = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        var email = User.FindFirstValue(ClaimTypes.Email);
+
+        Guid? hostUserId = Guid.TryParse(userIdRaw, out var parsedId) ? parsedId : null;
+        if (hostUserId == null && string.IsNullOrWhiteSpace(email))
+        {
+            return Unauthorized(new { message = "Brak identyfikatora użytkownika w tokenie." });
+        }
+
+        var history = await _gameService.GetGamesHistoryAsync(hostUserId, email);
         return Ok(history);
     }
 }
