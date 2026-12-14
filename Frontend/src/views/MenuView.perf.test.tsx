@@ -1,25 +1,33 @@
-import { describe, it, expect, vi } from 'vitest';
-import { render, fireEvent, cleanup } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, fireEvent, cleanup, screen } from '@testing-library/react';
 import { MenuView } from './MenuView';
 
-vi.mock('../assets', () => ({
-  ASSETS: {
-    logo: 'logo.png',
-    avatars: Array.from({ length: 1000 }, (_, i) => `avatar-${i}.png`),
-  },
+vi.mock('../api/authApi', () => ({
+  loginHostRequest: vi.fn(),
+  registerHostRequest: vi.fn(),
 }));
-vi.mock('../api/googleAuth', () => ({ signInWithGoogle: vi.fn() }));
-vi.mock('../hooks/notice', () => ({ showNotice: vi.fn() }));
+
+vi.mock('../hooks/notice', () => ({
+  showNotice: vi.fn(),
+}));
+
+beforeEach(() => {
+  Object.defineProperty(window, 'innerWidth', {
+    writable: true,
+    configurable: true,
+    value: 1280,
+  });
+});
 
 describe('MenuView – wydajność', () => {
   it('średni czas montowania widoku (20 renderów) < 100 ms', () => {
     const RUNS = 20;
-    render(<MenuView onHOST={vi.fn()} onPLAYER={vi.fn()} />); // rozgrzewka JIT
+    render(<MenuView onHOST={vi.fn()} onSwitchToPlayer={vi.fn()} />); // rozgrzewka JIT
     cleanup();
 
     const start = performance.now();
     for (let i = 0; i < RUNS; i++) {
-      render(<MenuView onHOST={vi.fn()} onPLAYER={vi.fn()} />);
+      render(<MenuView onHOST={vi.fn()} onSwitchToPlayer={vi.fn()} />);
       cleanup();
     }
     const avg = (performance.now() - start) / RUNS;
@@ -28,34 +36,34 @@ describe('MenuView – wydajność', () => {
     expect(avg).toBeLessThan(100);
   });
 
-  it('1000 kliknięć w przełącznik avatara (pełny obrót) < 3000 ms', () => {
-    const { container } = render(<MenuView onHOST={vi.fn()} onPLAYER={vi.fn()} />);
-    const right = container.querySelector('.right-avatar-btn') as HTMLElement;
-
-    const start = performance.now();
-    for (let i = 0; i < 1000; i++) fireEvent.click(right);
-    const elapsed = performance.now() - start;
-
-    console.info(`1000 avatar clicks: ${elapsed.toFixed(0)} ms`);
-    expect(elapsed).toBeLessThan(3000);
-    // po 1000 kliknięciach przy 1000 avatarach wracamy do pierwszego
-    expect(container.querySelector('.avatar')?.getAttribute('src')).toBe('avatar-0.png');
-  });
-
-  it('500 zmian wartości w polu nicku < 2000 ms', () => {
-    const { container } = render(<MenuView onHOST={vi.fn()} onPLAYER={vi.fn()} />);
-    fireEvent.click(container.querySelector('.host-button') as HTMLElement);
-    fireEvent.click(container.querySelector('.host-choice-buttons .signin-button') as HTMLElement);
-    const input = container.querySelector('#username') as HTMLInputElement;
+  it('500 przełączeń zakładek Logowanie / Rejestracja < 2000 ms', () => {
+    render(<MenuView onHOST={vi.fn()} onSwitchToPlayer={vi.fn()} />);
+    const loginTab = screen.getByRole('button', { name: 'Logowanie' });
+    const registerTab = screen.getByRole('button', { name: 'Rejestracja' });
 
     const start = performance.now();
     for (let i = 0; i < 500; i++) {
-      fireEvent.change(input, { target: { value: `gracz-${i}` } });
+      fireEvent.click(i % 2 === 0 ? registerTab : loginTab);
     }
     const elapsed = performance.now() - start;
 
-    console.info(`500 input changes: ${elapsed.toFixed(0)} ms`);
+    console.info(`500 auth tab switches: ${elapsed.toFixed(0)} ms`);
     expect(elapsed).toBeLessThan(2000);
-    expect(input.value).toBe('gracz-499');
+    expect(screen.queryByPlaceholderText('Powtórz hasło')).not.toBeInTheDocument();
+  });
+
+  it('500 zmian wartości w polu email < 2000 ms', () => {
+    render(<MenuView onHOST={vi.fn()} onSwitchToPlayer={vi.fn()} />);
+    const emailInput = screen.getByPlaceholderText('Adres email') as HTMLInputElement;
+
+    const start = performance.now();
+    for (let i = 0; i < 500; i++) {
+      fireEvent.change(emailInput, { target: { value: `host-${i}@paintthat.pl` } });
+    }
+    const elapsed = performance.now() - start;
+
+    console.info(`500 email input changes: ${elapsed.toFixed(0)} ms`);
+    expect(elapsed).toBeLessThan(2000);
+    expect(emailInput.value).toBe('host-499@paintthat.pl');
   });
 });

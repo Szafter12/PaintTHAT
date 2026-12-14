@@ -29,7 +29,7 @@ builder.Services.AddSwaggerGen(options =>
         Scheme = "Bearer",
         BearerFormat = "JWT",
         In = ParameterLocation.Header,
-        Description = "Wklej sam token JWT (bez s³owa 'Bearer')."
+        Description = "Wklej sam token JWT (bez sï¿½owa 'Bearer')."
     });
 
     options.AddSecurityRequirement(new OpenApiSecurityRequirement
@@ -56,6 +56,8 @@ builder.Services.AddDbContext<AppDbContext>(options =>
 
 builder.Services.AddScoped<IGameService, GameService>();
 builder.Services.AddScoped<IAuthService, AuthService>();
+builder.Services.AddScoped<IWordsService, WordsService>();
+builder.Services.AddAuthorization();
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>

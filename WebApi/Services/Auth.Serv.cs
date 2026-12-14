@@ -28,12 +28,20 @@ public class AuthService : IAuthService
 
     public async Task<bool> RegisterAsync(RegisterHostRequestDto dto)
     {
-        var emailExists = await _context.HostUsers.AnyAsync(u => u.Email == dto.Email);
-        if (emailExists) throw new Exception("Konto z podanym adresem email już istnieje.");
+        var normalizedEmail = dto.Email.Trim().ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(normalizedEmail) || string.IsNullOrWhiteSpace(dto.Password))
+            throw new Exception("Email i hasło są wymagane.");
+
+        if (dto.Password.Length < 6)
+            throw new Exception("Hasło musi mieć co najmniej 6 znaków.");
+
+        var emailExists = await _context.HostUsers.AnyAsync(u => u.Email == normalizedEmail);
+        if (emailExists)
+            throw new Exception("Konto z podanym adresem email już istnieje.");
 
         var newUser = new HostUser
         {
-            Email = dto.Email,
+            Email = normalizedEmail,
             PasswordHash = BCrypt.Net.BCrypt.HashPassword(dto.Password)
         };
 
@@ -44,28 +52,27 @@ public class AuthService : IAuthService
 
     public async Task<string> LoginAsync(LoginHostRequestDto dto)
     {
-        // 1. Szukamy gościa w bazie
-        var user = await _context.HostUsers.FirstOrDefaultAsync(u => u.Email == dto.Email);
+        var normalizedEmail = dto.Email.Trim().ToLowerInvariant();
+        var user = await _context.HostUsers.FirstOrDefaultAsync(u => u.Email == normalizedEmail);
         if (user == null || !user.IsActive)
         {
             throw new Exception("Nieprawidłowy email lub hasło.");
         }
 
-        // 2. Weryfikujemy hash
         if (!BCrypt.Net.BCrypt.Verify(dto.Password, user.PasswordHash))
         {
             throw new Exception("Nieprawidłowy email lub hasło.");
         }
 
-        // 3. Budujemy payload tokena (Claims)
         var claims = new[]
         {
+            new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
+            new Claim(ClaimTypes.Email, user.Email),
             new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
             new Claim(JwtRegisteredClaimNames.Email, user.Email),
             new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
         };
 
-        // 4. Podpisujemy token kluczem z appsettings
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_configuration["JwtSettings:Secret"]!));
         var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
 

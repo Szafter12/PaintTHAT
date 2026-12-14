@@ -1,5 +1,10 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { createRoomRequest } from './api/roomsApi';
+import {
+  clearStoredAuthToken,
+  fetchCurrentHostRequest,
+  type AuthHostProfile,
+} from './api/authApi';
 import { useGameSocket } from './hooks/useGameSocket';
 import { PlayerDrawView } from './views/PlayerDrawView';
 import type {
@@ -25,12 +30,41 @@ import { showNotice } from './hooks/notice';
 import { playSound } from './hooks/sounds';
 import { SoundToggle } from './views/SoundToggle';
 
+function resolveRouteFromLocation(): {
+  view: AppView;
+  roomId: string | null;
+  role: UserRole | null;
+} {
+  const params = new URLSearchParams(window.location.search);
+  const roomId = params.get('id');
+  const pathname = window.location.pathname.toLowerCase();
+
+  if (pathname.startsWith('/host-room')) {
+    window.history.replaceState({}, '', '/host');
+    return { view: 'menu', roomId: null, role: null };
+  }
+
+  if (pathname.startsWith('/host')) {
+    return { view: 'menu', roomId: null, role: null };
+  }
+
+  if (roomId && pathname.includes('room')) {
+    return { view: 'player', roomId, role: 'player' };
+  }
+
+  // Domyślny widok (/) — ekran gracza do wpisania PIN-u (jak kahoot.it)
+  return { view: 'player', roomId: null, role: null };
+}
+
 export function App() {
-  const [currentView, setCurrentView] = useState<AppView>('menu');
+  const [initialRoute] = useState(() => resolveRouteFromLocation());
+  const [currentView, setCurrentView] = useState<AppView>(initialRoute.view);
+  const [authUser, setAuthUser] = useState<AuthHostProfile | null>(null);
+  const [isAuthLoading, setIsAuthLoading] = useState<boolean>(true);
   const [hostData, setHostData] = useState<HostSession | null>(null);
   const [playerData, setPlayerData] = useState<PlayerSession | null>(null);
-  const [roomCode, setRoomCode] = useState<string | null>(null);
-  const [userRole, setUserRole] = useState<UserRole | null>(null);
+  const [roomCode, setRoomCode] = useState<string | null>(initialRoute.roomId);
+  const [userRole, setUserRole] = useState<UserRole | null>(initialRoute.role);
   const [connectedPlayers, setConnectedPlayers] = useState<PlayerInfo[]>([]);
   const [currentDrawer, setCurrentDrawer] = useState<string | null>(null);
   const [wordOptions, setWordOptions] = useState<string[]>([]);
@@ -49,6 +83,34 @@ export function App() {
   const playerNicknameRef = useRef('');
   playerNicknameRef.current = playerData?.nickname || '';
   const roundStartedRef = useRef(false);
+
+  // Przywracanie sesji Hosta z localStorage przy uruchomieniu / odświeżeniu strony
+  useEffect(() => {
+    let active = true;
+    fetchCurrentHostRequest().then((profile) => {
+      if (!active) return;
+      setAuthUser(profile);
+      setIsAuthLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Obsługa przycisków Wstecz / Dalej w przeglądarce między '/' a '/host'
+  useEffect(() => {
+    const handlePopState = () => {
+      const route = resolveRouteFromLocation();
+      setRoomCode(route.roomId);
+      setUserRole(route.role);
+      setHostData(null);
+      setPlayerData(null);
+      setConnectedPlayers([]);
+      setCurrentView(route.view);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
 
   useEffect(() => {
     const handleRoundEnd = (e: Event) => {
@@ -243,27 +305,6 @@ export function App() {
     };
   }, [playerData?.nickname]);
 
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const roomId = params.get('id');
-    const pathname = window.location.pathname;
-
-    if (pathname.includes('host-room')) {
-      window.history.replaceState({}, '', '/');
-      setRoomCode(null);
-      setUserRole(null);
-      setHostData(null);
-      setCurrentView('menu');
-      return;
-    }
-
-    if (roomId && pathname.includes('room')) {
-      setRoomCode(roomId);
-      setUserRole('player');
-      setCurrentView('player');
-    }
-  }, []);
-
   const handleLobbyUpdate = useCallback(
     (players: PlayerInfo[]) => {
       setConnectedPlayers((prev) =>
@@ -327,13 +368,34 @@ export function App() {
     []
   );
 
-  const resetToMenu = useCallback(() => {
-    window.history.pushState({}, '', '/');
+  const resetToEntryScreen = useCallback(() => {
+    const wasHost =
+      userRoleRef.current === 'host' ||
+      window.location.pathname.toLowerCase().startsWith('/host');
+
     setRoomCode(null);
     setUserRole(null);
     setHostData(null);
+    setPlayerData(null);
     setConnectedPlayers([]);
-    setCurrentView('menu');
+
+    if (wasHost) {
+      window.history.pushState({}, '', '/host');
+      setCurrentView('menu');
+    } else {
+      window.history.pushState({}, '', '/');
+      setCurrentView('player');
+    }
+  }, []);
+
+  const switchToPlayerHome = useCallback(() => {
+    setRoomCode(null);
+    setUserRole(null);
+    setHostData(null);
+    setPlayerData(null);
+    setConnectedPlayers([]);
+    window.history.pushState({}, '', '/');
+    setCurrentView('player');
   }, []);
 
   const { sendPacket, closeSocket } = useGameSocket({
@@ -344,13 +406,13 @@ export function App() {
     onGameStarted: handleGameStarted,
     onPlayerGuessed: handlePlayerGuessed,
     onUnexpectedDisconnect: () => {
-      resetToMenu();
+      resetToEntryScreen();
       showNotice('Utracono połączenie z pokojem.', { title: 'Rozłączono', type: 'info' });
     },
     onRoomError: (code, message) => {
       if (code === 'HOST_LEFT') {
         closeSocket();
-        resetToMenu();
+        resetToEntryScreen();
         showNotice(message, { title: 'Pokój zamknięty', type: 'info' });
         return;
       }
@@ -369,13 +431,27 @@ export function App() {
 
   const handleLeaveRoom = useCallback(() => {
     closeSocket();
-    resetToMenu();
-  }, [closeSocket, resetToMenu]);
+    resetToEntryScreen();
+  }, [closeSocket, resetToEntryScreen]);
+
+  const handleAccountLogout = useCallback(() => {
+    clearStoredAuthToken();
+    setAuthUser(null);
+    closeSocket();
+    setRoomCode(null);
+    setUserRole(null);
+    setHostData(null);
+    setConnectedPlayers([]);
+    window.history.pushState({}, '', '/host');
+    setCurrentView('menu');
+    showNotice('Wylogowano z konta Hosta.', { title: 'Wylogowano', type: 'info' });
+  }, [closeSocket]);
 
   const handleHostCreateRoom = async (username: string, avatar: string) => {
-    const { pin } = await createRoomRequest(username);
+    const effectiveName = authUser?.email || username;
+    const { pin } = await createRoomRequest(effectiveName);
 
-    setHostData({ username, avatar });
+    setHostData({ username: effectiveName, avatar });
     setRoomCode(pin);
     setUserRole('host');
 
@@ -436,13 +512,12 @@ export function App() {
     <>
       {currentView === 'menu' && (
         <MenuView
+          authUser={authUser}
+          isAuthLoading={isAuthLoading}
+          onAuthSuccess={(user) => setAuthUser(user)}
+          onAccountLogout={handleAccountLogout}
           onHOST={(username, avatar) => handleHostCreateRoom(username, avatar)}
-          onPLAYER={(code, avatar) => {
-            setRoomCode(code || null);
-            setUserRole('player');
-            setPlayerData({ nickname: '', avatar });
-            setCurrentView('player');
-          }}
+          onSwitchToPlayer={switchToPlayerHome}
         />
       )}
 

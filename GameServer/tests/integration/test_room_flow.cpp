@@ -4,9 +4,9 @@
 
 class RoomIntegrationTest : public ::testing::Test {
 protected:
-    FakeConn hostConn;
-    FakeConn p1Conn;
-    FakeConn p2Conn;
+    FakeConn hostConn {};
+    FakeConn p1Conn {};
+    FakeConn p2Conn {};
     Room room{hostConn, "1234"};
 
     void joinPlayer(FakeConn &conn, const std::string &nick) {

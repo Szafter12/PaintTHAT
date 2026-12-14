@@ -16,39 +16,10 @@ public class GameService : IGameService
         _env = env;
     }
 
-    public async Task<CreateRoomResponseDto> CreateRoomAsync(string? hostUsername)
-    {
-        string pin;
-        bool pinExists;
-
-        do
-        {
-            pin = Random.Shared.Next(1000, 10000).ToString();
-            pinExists = await _context.Games.AnyAsync(g => g.Pin == pin && g.IsActive);
-        } while (pinExists);
-
-        var session = new GameSession
-        {
-            Pin = pin,
-            HostUsername = string.IsNullOrWhiteSpace(hostUsername) ? "Host" : hostUsername,
-            CreatedAt = DateTime.UtcNow,
-            IsActive = true
-        };
-
-        _context.Games.Add(session);
-        await _context.SaveChangesAsync();
-
-        return new CreateRoomResponseDto
-        {
-            GameId = session.Id,
-            Pin = session.Pin
-        };
-    }
-
     public async Task<string> SaveRoundDrawingAsync(SaveRoundDto dto)
     {
-        var game = await _context.Games
-            .OrderByDescending(g => g.CreatedAt)
+        var game = await _context
+            .Games.OrderByDescending(g => g.CreatedAt)
             .FirstOrDefaultAsync(g => g.Pin == dto.Pin);
 
         if (game == null)
@@ -76,7 +47,7 @@ public class GameService : IGameService
             RoundNumber = dto.RoundNumber,
             Word = dto.Word,
             DrawerNickname = dto.DrawerNickname,
-            ImageUrl = relativeUrl
+            ImageUrl = relativeUrl,
         };
 
         _context.Rounds.Add(roundRecord);
@@ -85,15 +56,52 @@ public class GameService : IGameService
         return relativeUrl;
     }
 
-    public async Task<List<GameHistoryDto>> GetGamesHistoryAsync(string? hostUsername)
+    public async Task<CreateRoomResponseDto> CreateRoomAsync(
+        string? hostUsername,
+        Guid? hostUserId = null
+    )
     {
-        var query = _context.Games
-            .Include(g => g.Rounds)
-            .AsQueryable();
+        string pin;
+        bool pinExists;
 
-        if (!string.IsNullOrWhiteSpace(hostUsername))
+        do
         {
-            query = query.Where(g => g.HostUsername == hostUsername);
+            pin = Random.Shared.Next(1000, 10000).ToString();
+            pinExists = await _context.Games.AnyAsync(g => g.Pin == pin && g.IsActive);
+        } while (pinExists);
+
+        var session = new GameSession
+        {
+            Pin = pin,
+            HostUsername = string.IsNullOrWhiteSpace(hostUsername) ? "Host" : hostUsername,
+            HostUserId = hostUserId,
+            CreatedAt = DateTime.UtcNow,
+            IsActive = true,
+        };
+
+        _context.Games.Add(session);
+        await _context.SaveChangesAsync();
+
+        return new CreateRoomResponseDto { GameId = session.Id, Pin = session.Pin };
+    }
+
+    public async Task<List<GameHistoryDto>> GetGamesHistoryAsync(
+        Guid? hostUserId,
+        string? hostEmail = null
+    )
+    {
+        var query = _context.Games.Include(g => g.Rounds).AsQueryable();
+
+        if (hostUserId.HasValue)
+        {
+            query = query.Where(g =>
+                g.HostUserId == hostUserId.Value
+                || (!string.IsNullOrWhiteSpace(hostEmail) && g.HostUsername == hostEmail)
+            );
+        }
+        else if (!string.IsNullOrWhiteSpace(hostEmail))
+        {
+            query = query.Where(g => g.HostUsername == hostEmail);
         }
 
         return await query
@@ -104,15 +112,16 @@ public class GameService : IGameService
                 Pin = g.Pin,
                 HostUsername = g.HostUsername,
                 CreatedAt = g.CreatedAt,
-                Rounds = g.Rounds
-                    .OrderBy(r => r.RoundNumber)
+                Rounds = g
+                    .Rounds.OrderBy(r => r.RoundNumber)
                     .Select(r => new RoundHistoryDto
                     {
                         RoundNumber = r.RoundNumber,
                         Word = r.Word,
                         DrawerNickname = r.DrawerNickname,
-                        ImageUrl = r.ImageUrl
-                    }).ToList()
+                        ImageUrl = r.ImageUrl,
+                    })
+                    .ToList(),
             })
             .ToListAsync();
     }

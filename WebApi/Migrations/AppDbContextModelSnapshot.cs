@@ -26,6 +26,9 @@ namespace WebApi.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("TEXT");
 
+                    b.Property<Guid?>("HostUserId")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("HostUsername")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -39,6 +42,8 @@ namespace WebApi.Migrations
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("HostUserId");
 
                     b.ToTable("Games");
                 });
@@ -149,6 +154,15 @@ namespace WebApi.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("Words");
+                });
+
+            modelBuilder.Entity("WebApi.Models.GameSession", b =>
+                {
+                    b.HasOne("WebApi.Models.HostUser", "HostUser")
+                        .WithMany()
+                        .HasForeignKey("HostUserId");
+
+                    b.Navigation("HostUser");
                 });
 
             modelBuilder.Entity("WebApi.Models.Room", b =>
