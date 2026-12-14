@@ -56,6 +56,23 @@ public class GameService : IGameService
         return relativeUrl;
     }
 
+    public async Task CloseRoomAsync(string pin)
+    {
+        var activeSessions = await _context
+            .Games.Where(g => g.Pin == pin && g.IsActive)
+            .ToListAsync();
+
+        if (activeSessions.Count == 0)
+            return;
+
+        foreach (var session in activeSessions)
+        {
+            session.IsActive = false;
+        }
+
+        await _context.SaveChangesAsync();
+    }
+
     public async Task<CreateRoomResponseDto> CreateRoomAsync(
         string? hostUsername,
         Guid? hostUserId = null
@@ -63,6 +80,16 @@ public class GameService : IGameService
     {
         string pin;
         bool pinExists;
+
+        var expirationThreshold = DateTime.UtcNow.AddHours(-12);
+        var staleSessions = await _context
+            .Games.Where(g => g.IsActive && g.CreatedAt < expirationThreshold)
+            .ToListAsync();
+        if (staleSessions.Count > 0)
+        {
+            staleSessions.ForEach(s => s.IsActive = false);
+            await _context.SaveChangesAsync();
+        }
 
         do
         {

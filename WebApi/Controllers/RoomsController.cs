@@ -17,7 +17,9 @@ public class RoomsController : ControllerBase
     }
 
     [HttpPost("create")]
-    public async Task<ActionResult<CreateRoomResponseDto>> CreateRoom([FromBody] CreateRoomRequestDto? request = null)
+    public async Task<ActionResult<CreateRoomResponseDto>> CreateRoom(
+        [FromBody] CreateRoomRequestDto? request = null
+    )
     {
         var userIdRaw = User.FindFirstValue(ClaimTypes.NameIdentifier);
         var email = User.FindFirstValue(ClaimTypes.Email);
@@ -27,5 +29,12 @@ public class RoomsController : ControllerBase
 
         var result = await _gameService.CreateRoomAsync(effectiveHostName, hostUserId);
         return Ok(result);
+    }
+
+    [HttpPost("{pin}/close")]
+    public async Task<IActionResult> CloseRoom([FromRoute] string pin)
+    {
+        await _gameService.CloseRoomAsync(pin);
+        return Ok(new { message = $"Pokój {pin} został zamknięty." });
     }
 }
