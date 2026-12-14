@@ -16,6 +16,7 @@ public class RegisterHostRequestDto
     [Compare("Password", ErrorMessage = "Hasła muszą być identyczne")]
     public string PasswordRepeat { get; set; } = string.Empty;
 }
+
 public class LoginHostRequestDto
 {
     [Required]
@@ -24,4 +25,6 @@ public class LoginHostRequestDto
 
     [Required]
     public string Password { get; set; } = string.Empty;
+
+    public bool RememberMe { get; set; } = false;
 }
