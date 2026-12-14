@@ -1,4 +1,8 @@
 #include "../include/Helper.hpp"
+#include <cstdlib>
+#include <string>
+#include <thread>
+#include <asio.hpp>
 
 std::string Helper::normalizeForComparison(std::string_view sv) {
     std::string s(sv);
@@ -55,4 +59,25 @@ int Helper::levenshtein_distance(std::string_view s1, std::string_view s2) {
     }
 
     return prevRow[m];
+}
+
+void Helper::notifyBackendCloseRoom(const std::string &pin) {
+    std::thread([pin]() {
+        try {
+            const char *envHost = std::getenv("WEBAPI_HOST");
+            const char *envPort = std::getenv("WEBAPI_PORT");
+            std::string host = envHost ? envHost : "webapi";
+            std::string port = envPort ? envPort : "5098";
+
+            asio::ip::tcp::iostream stream(host, port);
+            if (!stream) return;
+
+            stream << "POST /api/rooms/" << pin << "/close HTTP/1.1\r\n"
+                    << "Host: " << host << "\r\n"
+                    << "Content-Length: 0\r\n"
+                    << "Connection: close\r\n\r\n";
+            stream.flush();
+        } catch (...) {
+        }
+    }).detach();
 }

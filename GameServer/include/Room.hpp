@@ -32,7 +32,7 @@ public:
     // Handling room
     void setupRoom(const json &packet);
 
-    void onHostDisconnect();
+    void onHostDisconnect(const std::string &PIN);
 
     bool kickPlayer(std::string_view nickname);
 

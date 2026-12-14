@@ -41,6 +41,20 @@ export async function createRoomRequest(hostUsername: string): Promise<CreateRoo
   }
 }
 
+export async function closeRoomRequest(pin: string): Promise<void> {
+  try {
+    await fetch(`${API_CONFIG.ASPNET_BASE_URL}/rooms/${encodeURIComponent(pin)}/close`, {
+      method: 'POST',
+      headers: {
+        ...getAuthHeaders(),
+      },
+      keepalive: true,
+    });
+  } catch {
+    // 
+  }
+}
+
 export async function saveRoundDrawingRequest(payload: SaveRoundRequest): Promise<string | null> {
   try {
     const response = await fetch(`${API_CONFIG.ASPNET_BASE_URL}/history/save-round`, {
