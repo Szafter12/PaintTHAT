@@ -2,11 +2,13 @@
 #include "Player.hpp"
 #include "../FakeConn.hpp"
 
-class PlayerUnitTest : public ::testing::Test {
-protected:
-    FakeConn conn;
-    Player player{"Marek", conn};
-};
+namespace {
+    class PlayerUnitTest : public ::testing::Test {
+    protected:
+        FakeConn conn{};
+        Player player{"Marek", conn};
+    };
+}
 
 TEST_F(PlayerUnitTest, InitializesWithDefaultValues) {
     EXPECT_EQ(player.getNick(), "Marek");
