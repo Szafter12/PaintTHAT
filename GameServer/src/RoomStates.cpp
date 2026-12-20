@@ -1,5 +1,4 @@
 #include "../include/RoomStates.hpp"
-
 #include "PacketBuilder.hpp"
 #include "Room.hpp"
 

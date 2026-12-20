@@ -10,6 +10,12 @@ services:
       - webapi_data:/workspace/data
       - webapi_drawings:/workspace/wwwroot/drawings
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:5098/api/health/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
 
   gameserver:
     build:
@@ -19,6 +25,7 @@ services:
     ports:
       - "18080:18080"
     restart: unless-stopped
+    stop_grace_period: 15s
 
   frontend:
     build:
@@ -28,8 +35,10 @@ services:
     ports:
       - "5173:80"
     depends_on:
-      - webapi
-      - gameserver
+      webapi:
+        condition: service_healthy
+      gameserver:
+        condition: service_started
     restart: unless-stopped
 
 volumes:

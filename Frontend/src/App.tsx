@@ -1,7 +1,16 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { createRoomRequest, closeRoomRequest } from './api/roomsApi'
-import { clearStoredAuthToken, fetchCurrentHostRequest, type AuthHostProfile } from './api/authApi'
+import {
+	clearStoredAuthToken,
+	fetchCurrentHostRequest,
+	getStoredAuthToken,
+	type AuthHostProfile,
+} from './api/authApi'
+import { registerUnauthorizedHandler } from './api/httpClient'
 import { useGameSocket } from './hooks/useGameSocket'
+import { ConnectionBanner } from './components/ConnectionBanner'
+import { ErrorBoundary } from './components/ErrorBoundary'
+import { logger } from './utils/logger'
 import { PlayerDrawView } from './views/PlayerDrawView'
 import type {
 	AppView,
@@ -74,20 +83,51 @@ export function App() {
 		{ maxRounds: number; roundTime: number; customWords: string[] } | undefined
 	>(undefined)
 
+	const authUserRef = useRef<AuthHostProfile | null>(null)
+	authUserRef.current = authUser
 	const userRoleRef = useRef<UserRole | null>(null)
 	userRoleRef.current = userRole
 	const playerNicknameRef = useRef('')
 	playerNicknameRef.current = playerData?.nickname || ''
 	const roundStartedRef = useRef(false)
 
+	// Globalna reakcja na wygaśnięcie sesji JWT (HTTP 401 z apiFetch)
+	useEffect(() => {
+		registerUnauthorizedHandler(() => {
+			const hadSession = Boolean(authUserRef.current || getStoredAuthToken())
+			clearStoredAuthToken()
+			authUserRef.current = null
+			setAuthUser(null)
+			if (!hadSession) return
+
+			logger.warn('Sesja Hosta wygasła (HTTP 401).', { component: 'App' })
+			showNotice('Twoja sesja wygasła — zaloguj się ponownie.', {
+				title: 'Sesja wygasła',
+				type: 'info',
+			})
+		})
+	}, [])
+
 	// Przywracanie sesji Hosta z localStorage przy uruchomieniu / odświeżeniu strony
 	useEffect(() => {
 		let active = true
-		fetchCurrentHostRequest().then(profile => {
-			if (!active) return
-			setAuthUser(profile)
-			setIsAuthLoading(false)
-		})
+		fetchCurrentHostRequest()
+			.then(profile => {
+				if (!active) return
+				setAuthUser(profile)
+			})
+			.catch(err => {
+				if (!active) return
+				logger.error('Nie udało się przywrócić sesji Hosta.', {
+					component: 'App',
+					stack: err instanceof Error ? err.stack : undefined,
+				})
+				setAuthUser(null)
+			})
+			.finally(() => {
+				if (!active) return
+				setIsAuthLoading(false)
+			})
 		return () => {
 			active = false
 		}
@@ -390,10 +430,19 @@ export function App() {
 		onGameStarted: handleGameStarted,
 		onPlayerGuessed: handlePlayerGuessed,
 		onUnexpectedDisconnect: () => {
+			logger.warn('Nieoczekiwane rozłączenie z pokojem WebSocket.', {
+				component: 'App',
+				data: { role: userRoleRef.current, roomCode },
+			})
 			resetToEntryScreen()
 			showNotice('Utracono połączenie z pokojem.', { title: 'Rozłączono', type: 'info' })
 		},
 		onRoomError: (code, message) => {
+			logger.warn(`Błąd pokoju WebSocket: ${code} — ${message}`, {
+				component: 'App',
+				data: { code, role: userRoleRef.current, roomCode },
+			})
+
 			if (code === 'HOST_LEFT') {
 				closeSocket()
 				resetToEntryScreen()
@@ -415,6 +464,7 @@ export function App() {
 
 	const handleLeaveRoom = useCallback(() => {
 		if (userRoleRef.current === 'host' && roomCode) {
+			logger.info('Host zamyka pokój.', { component: 'App', data: { roomCode } })
 			void closeRoomRequest(roomCode)
 		}
 		closeSocket()
@@ -422,7 +472,11 @@ export function App() {
 	}, [closeSocket, resetToEntryScreen, roomCode])
 
 	const handleAccountLogout = useCallback(() => {
+		if (userRoleRef.current === 'host' && roomCode) {
+			void closeRoomRequest(roomCode)
+		}
 		clearStoredAuthToken()
+		authUserRef.current = null
 		setAuthUser(null)
 		closeSocket()
 		setRoomCode(null)
@@ -431,19 +485,32 @@ export function App() {
 		setConnectedPlayers([])
 		window.history.pushState({}, '', '/host')
 		setCurrentView('menu')
+		logger.info('Wylogowano z konta Hosta.', { component: 'App' })
 		showNotice('Wylogowano z konta Hosta.', { title: 'Wylogowano', type: 'info' })
-	}, [closeSocket])
+	}, [closeSocket, roomCode])
 
 	const handleHostCreateRoom = async (username: string, avatar: string) => {
 		const effectiveName = authUser?.email || username
-		const { pin } = await createRoomRequest(effectiveName)
+		try {
+			const { pin } = await createRoomRequest(effectiveName)
 
-		setHostData({ username: effectiveName, avatar })
-		setRoomCode(pin)
-		setUserRole('host')
+			setHostData({ username: effectiveName, avatar })
+			setRoomCode(pin)
+			setUserRole('host')
+			logger.info('Utworzono pokój gry.', { component: 'App', data: { pin } })
 
-		window.history.pushState({}, '', `/host-room?id=${pin}`)
-		setCurrentView('host')
+			window.history.pushState({}, '', `/host-room?id=${pin}`)
+			setCurrentView('host')
+		} catch (err) {
+			logger.error('Nie udało się utworzyć pokoju.', {
+				component: 'App',
+				stack: err instanceof Error ? err.stack : undefined,
+			})
+			showNotice('Nie udało się utworzyć pokoju. Spróbuj ponownie.', {
+				title: 'Błąd',
+				type: 'error',
+			})
+		}
 	}
 
 	const handleStartGame = (settings: GameSettings) => {
@@ -492,104 +559,108 @@ export function App() {
 
 	return (
 		<>
-			{currentView === 'menu' && (
-				<MenuView
-					authUser={authUser}
-					isAuthLoading={isAuthLoading}
-					onAuthSuccess={user => setAuthUser(user)}
-					onAccountLogout={handleAccountLogout}
-					onHOST={(username, avatar) => handleHostCreateRoom(username, avatar)}
-					onSwitchToPlayer={switchToPlayerHome}
-				/>
-			)}
+			<ConnectionBanner />
 
-			{currentView === 'host' && hostData && roomCode && (
-				<HostLobbyView
-					sendPacket={sendPacket}
-					username={hostData.username}
-					selectedAvatar={hostData.avatar}
-					players={connectedPlayers}
-					roomCode={roomCode}
-					onStartGame={handleStartGame}
-					initialSettings={lastSettings}
-					onKickPlayer={handleKickPlayer}
-					onLogout={handleLeaveRoom}
-				/>
-			)}
-
-			{currentView === 'player' && (
-				<PlayerMenuView
-					initialRoomCode={roomCode || ''}
-					selectedAvatar={playerData?.avatar || ''}
-					onJoinLobby={(code, nickname, avatar) => {
-						setRoomCode(code)
-						setPlayerData({ nickname, avatar })
-						setUserRole('player')
-					}}
-					onBack={handleLeaveRoom}
-				/>
-			)}
-
-			{currentView === 'playerRoom' && playerData && roomCode && (
-				<PlayerRoomView
-					roomCode={roomCode}
-					nickname={playerData.nickname}
-					avatar={playerData.avatar}
-					players={connectedPlayers}
-					onLeave={handleLeaveRoom}
-				/>
-			)}
-
-			{currentView === 'playerGuess' &&
-				playerData &&
-				roomCode &&
-				(playerRoundEndWord !== null ? (
-					<div className='menu player-screen' style={{ textAlign: 'center', padding: '40px' }}>
-						<h2>Koniec tury!</h2>
-						<p style={{ fontSize: '24px', margin: '16px 0' }}>
-							Hasło to: <strong style={{ color: '#ffd800' }}>{playerRoundEndWord}</strong>
-						</p>
-						<p style={{ color: '#aaa', fontSize: '18px' }}>Oczekiwanie na przejście dalej przez Hosta...</p>
-					</div>
-				) : !currentDrawer ? (
-					<div className='menu' style={{ textAlign: 'center', padding: '40px' }}>
-						<h2>Ładowanie tury...</h2>
-						<p style={{ color: '#aaa', fontSize: '20px', marginTop: '15px' }}>Maszyna losująca wybiera rysownika...</p>
-					</div>
-				) : currentDrawer === playerData.nickname ? (
-					<PlayerDrawView
-						nickname={playerData.nickname}
-						wordOptions={wordOptions}
-						isRoundActive={isRoundActive}
-						sendPacket={sendPacket}
+			<ErrorBoundary onReset={handleLeaveRoom}>
+				{currentView === 'menu' && (
+					<MenuView
+						authUser={authUser}
+						isAuthLoading={isAuthLoading}
+						onAuthSuccess={user => setAuthUser(user)}
+						onAccountLogout={handleAccountLogout}
+						onHOST={(username, avatar) => handleHostCreateRoom(username, avatar)}
+						onSwitchToPlayer={switchToPlayerHome}
 					/>
-				) : (
-					<PlayerGuessView
+				)}
+
+				{currentView === 'host' && hostData && roomCode && (
+					<HostLobbyView
+						sendPacket={sendPacket}
+						username={hostData.username}
+						selectedAvatar={hostData.avatar}
+						players={connectedPlayers}
+						roomCode={roomCode}
+						onStartGame={handleStartGame}
+						initialSettings={lastSettings}
+						onKickPlayer={handleKickPlayer}
+						onLogout={handleLeaveRoom}
+					/>
+				)}
+
+				{currentView === 'player' && (
+					<PlayerMenuView
+						initialRoomCode={roomCode || ''}
+						selectedAvatar={playerData?.avatar || ''}
+						onJoinLobby={(code, nickname, avatar) => {
+							setRoomCode(code)
+							setPlayerData({ nickname, avatar })
+							setUserRole('player')
+						}}
+						onBack={handleLeaveRoom}
+					/>
+				)}
+
+				{currentView === 'playerRoom' && playerData && roomCode && (
+					<PlayerRoomView
+						roomCode={roomCode}
+						nickname={playerData.nickname}
+						avatar={playerData.avatar}
+						players={connectedPlayers}
+						onLeave={handleLeaveRoom}
+					/>
+				)}
+
+				{currentView === 'playerGuess' &&
+					playerData &&
+					roomCode &&
+					(playerRoundEndWord !== null ? (
+						<div className='menu player-screen' style={{ textAlign: 'center', padding: '40px' }}>
+							<h2>Koniec tury!</h2>
+							<p style={{ fontSize: '24px', margin: '16px 0' }}>
+								Hasło to: <strong style={{ color: '#ffd800' }}>{playerRoundEndWord}</strong>
+							</p>
+							<p style={{ color: '#aaa', fontSize: '18px' }}>Oczekiwanie na przejście dalej przez Hosta...</p>
+						</div>
+					) : !currentDrawer ? (
+						<div className='menu' style={{ textAlign: 'center', padding: '40px' }}>
+							<h2>Ładowanie tury...</h2>
+							<p style={{ color: '#aaa', fontSize: '20px', marginTop: '15px' }}>Maszyna losująca wybiera rysownika...</p>
+						</div>
+					) : currentDrawer === playerData.nickname ? (
+						<PlayerDrawView
+							nickname={playerData.nickname}
+							wordOptions={wordOptions}
+							isRoundActive={isRoundActive}
+							sendPacket={sendPacket}
+						/>
+					) : (
+						<PlayerGuessView
+							currentDrawer={currentDrawer}
+							isRoundActive={isRoundActive}
+							hasGuessed={hasLocalPlayerGuessed}
+							sendPacket={sendPacket}
+						/>
+					))}
+
+				{currentView === 'hostGame' && hostData && roomCode && (
+					<HostGameView
+						roomCode={roomCode}
+						nickname={hostData.username}
+						avatar={hostData.avatar}
+						players={connectedPlayers}
 						currentDrawer={currentDrawer}
 						isRoundActive={isRoundActive}
-						hasGuessed={hasLocalPlayerGuessed}
+						timeLeft={roundTimeLeft}
+						chatMessages={chatMessages}
+						currentRound={Math.max(1, currentRound)}
+						maxRounds={maxRounds}
 						sendPacket={sendPacket}
+						onLeave={handleLeaveRoom}
 					/>
-				))}
+				)}
 
-			{currentView === 'hostGame' && hostData && roomCode && (
-				<HostGameView
-					roomCode={roomCode}
-					nickname={hostData.username}
-					avatar={hostData.avatar}
-					players={connectedPlayers}
-					currentDrawer={currentDrawer}
-					isRoundActive={isRoundActive}
-					timeLeft={roundTimeLeft}
-					chatMessages={chatMessages}
-					currentRound={Math.max(1, currentRound)}
-					maxRounds={maxRounds}
-					sendPacket={sendPacket}
-					onLeave={handleLeaveRoom}
-				/>
-			)}
-
-			{currentView === 'hostResults' && <HostResultsView players={connectedPlayers} onBack={handleBackToLobby} />}
+				{currentView === 'hostResults' && <HostResultsView players={connectedPlayers} onBack={handleBackToLobby} />}
+			</ErrorBoundary>
 
 			{userRole === 'host' && currentView !== 'menu' && <SoundToggle />}
 

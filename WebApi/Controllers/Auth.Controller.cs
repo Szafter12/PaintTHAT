@@ -3,6 +3,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using WebApi.DTOs;
+using WebApi.Exceptions;
 using WebApi.Services;
 
 namespace WebApi.Controllers;
@@ -21,29 +22,15 @@ public class AuthController : ControllerBase
     [HttpPost("register")]
     public async Task<IActionResult> Register([FromBody] RegisterHostRequestDto request)
     {
-        try
-        {
-            await _authService.RegisterAsync(request);
-            return Ok(new { message = "Rejestracja przebiegła pomyślnie." });
-        }
-        catch (Exception ex)
-        {
-            return BadRequest(new { message = ex.Message });
-        }
+        await _authService.RegisterAsync(request);
+        return Ok(new { message = "Rejestracja przebiegła pomyślnie." });
     }
 
     [HttpPost("login")]
     public async Task<IActionResult> Login([FromBody] LoginHostRequestDto request)
     {
-        try
-        {
-            var token = await _authService.LoginAsync(request);
-            return Ok(new { token });
-        }
-        catch (Exception ex)
-        {
-            return Unauthorized(new { message = ex.Message });
-        }
+        var token = await _authService.LoginAsync(request);
+        return Ok(new { token });
     }
 
     [Authorize]
@@ -58,7 +45,7 @@ public class AuthController : ControllerBase
 
         if (string.IsNullOrEmpty(userId))
         {
-            return Unauthorized(new { message = "Nieprawidłowy token." });
+            throw new UnauthorizedException("Nieprawidłowy token.");
         }
 
         return Ok(new

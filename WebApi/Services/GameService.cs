@@ -1,7 +1,9 @@
 using Microsoft.EntityFrameworkCore;
 using WebApi.Data;
 using WebApi.DTOs;
+using WebApi.Exceptions;
 using WebApi.Models;
+using WebApi.Monitoring;
 
 namespace WebApi.Services;
 
@@ -29,7 +31,15 @@ public class GameService : IGameService
             ? dto.ImageBase64[(dto.ImageBase64.IndexOf(',') + 1)..]
             : dto.ImageBase64;
 
-        byte[] imageBytes = Convert.FromBase64String(base64Data);
+        byte[] imageBytes;
+        try
+        {
+            imageBytes = Convert.FromBase64String(base64Data);
+        }
+        catch (FormatException)
+        {
+            throw new BadRequestException("Nieprawidłowe dane obrazu (Base64).");
+        }
 
         var webRoot = _env.WebRootPath ?? Path.Combine(Directory.GetCurrentDirectory(), "wwwroot");
         var drawingsFolder = Path.Combine(webRoot, "drawings");
@@ -53,6 +63,7 @@ public class GameService : IGameService
         _context.Rounds.Add(roundRecord);
         await _context.SaveChangesAsync();
 
+        GameMetrics.DrawingsSavedTotal.Inc();
         return relativeUrl;
     }
 
@@ -71,6 +82,7 @@ public class GameService : IGameService
         }
 
         await _context.SaveChangesAsync();
+        GameMetrics.RoomsClosedTotal.Inc();
     }
 
     public async Task<CreateRoomResponseDto> CreateRoomAsync(
@@ -109,6 +121,7 @@ public class GameService : IGameService
         _context.Games.Add(session);
         await _context.SaveChangesAsync();
 
+        GameMetrics.RoomsCreatedTotal.Inc();
         return new CreateRoomResponseDto { GameId = session.Id, Pin = session.Pin };
     }
 
