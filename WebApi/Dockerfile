@@ -14,6 +14,8 @@ RUN mkdir -p /workspace/data /workspace/wwwroot/drawings
 
 COPY --from=build /workspace/publish .
 
+RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*
+
 EXPOSE 5098
 ENV ASPNETCORE_URLS=http://+:5098
 

@@ -1,34 +1,11 @@
 import { API_CONFIG } from './config';
+import { ApiError, apiFetch } from './httpClient';
 
 const TOKEN_STORAGE_KEY = 'paintthat_host_token';
 
 export interface AuthHostProfile {
   userId: string;
   email: string;
-}
-
-function extractApiError(data: unknown, fallback: string): string {
-  if (!data || typeof data !== 'object') return fallback;
-
-  const payload = data as {
-    message?: string;
-    errors?: Record<string, string[]>;
-  };
-
-  if (typeof payload.message === 'string' && payload.message.trim().length > 0) {
-    return payload.message;
-  }
-
-  if (payload.errors && typeof payload.errors === 'object') {
-    const firstFieldErrors = Object.values(payload.errors).find(
-      (arr) => Array.isArray(arr) && arr.length > 0
-    );
-    if (firstFieldErrors) {
-      return firstFieldErrors[0];
-    }
-  }
-
-  return fallback;
 }
 
 export function getStoredAuthToken(): string | null {
@@ -53,28 +30,24 @@ export async function registerHostRequest(
   password: string,
   passwordRepeat: string
 ): Promise<void> {
-  const response = await fetch(`${API_CONFIG.ASPNET_BASE_URL}/auth/register`, {
+  await apiFetch<void>(`${API_CONFIG.ASPNET_BASE_URL}/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email, password, passwordRepeat }),
+    skipAuthExpiryHandler: true,
   });
-
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw new Error(extractApiError(data, 'Nie udało się zarejestrować konta.'));
-  }
 }
 
 export async function loginHostRequest(email: string, password: string): Promise<AuthHostProfile> {
-  const response = await fetch(`${API_CONFIG.ASPNET_BASE_URL}/auth/login`, {
+  const data = await apiFetch<{ token?: string }>(`${API_CONFIG.ASPNET_BASE_URL}/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email, password }),
+    skipAuthExpiryHandler: true,
   });
 
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok || !data.token) {
-    throw new Error(extractApiError(data, 'Nieprawidłowy email lub hasło.'));
+  if (!data?.token) {
+    throw new Error('Serwer nie zwrócił tokenu logowania.');
   }
 
   setStoredAuthToken(data.token);
@@ -91,24 +64,19 @@ export async function fetchCurrentHostRequest(tokenOverride?: string): Promise<A
   if (!token) return null;
 
   try {
-    const response = await fetch(`${API_CONFIG.ASPNET_BASE_URL}/auth/me`, {
+    const data = await apiFetch<AuthHostProfile>(`${API_CONFIG.ASPNET_BASE_URL}/auth/me`, {
       method: 'GET',
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
+      headers: { Authorization: `Bearer ${token}` },
+      skipAuthExpiryHandler: true,
     });
-
-    if (!response.ok) {
-      clearStoredAuthToken();
-      return null;
-    }
-
-    const data = await response.json();
     return {
       userId: data.userId,
       email: data.email,
     };
-  } catch {
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) {
+      clearStoredAuthToken();
+    }
     return null;
   }
 }

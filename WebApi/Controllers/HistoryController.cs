@@ -20,15 +20,10 @@ public class HistoryController : ControllerBase
     [HttpPost("save-round")]
     public async Task<IActionResult> SaveRound([FromBody] SaveRoundDto dto)
     {
-        try
-        {
+       
             var imageUrl = await _gameService.SaveRoundDrawingAsync(dto);
             return Ok(new { imageUrl });
-        }
-        catch (KeyNotFoundException ex)
-        {
-            return NotFound(new { message = ex.Message });
-        }
+        
     }
 
     [Authorize]
