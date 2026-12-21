@@ -24,7 +24,7 @@ using json = nlohmann::json;
 
 namespace {
 
-constexpr std::size_t kMaxWsPayloadBytes = 4 * 1024 * 1024; // 4 MB (bezpieczne pod rysunki base64)
+constexpr std::size_t kMaxWsPayloadBytes = 4 * 1024 * 1024;
 constexpr std::size_t kMaxPinLength = 12;
 
 class CrowJsonLogHandler : public crow::ILogHandler {
@@ -97,7 +97,7 @@ void eraseRoomConnectionsLocked(
     }
 }
 
-} // namespace
+}
 
 int main() {
     obs::installCrashAndSignalHandlers();
@@ -119,7 +119,6 @@ int main() {
         crow::SimpleApp app;
         app.signal_clear();
 
-        // --- Health check dla Docker / WebApi / Uptime Kuma ---
         CROW_ROUTE(app, "/health")
         ([]() {
             json body = {
@@ -135,7 +134,6 @@ int main() {
             return res;
         });
 
-        // --- Metryki dla Prometheusa ---
         CROW_ROUTE(app, "/metrics")
         ([]() {
             crow::response res(200, obs::GameMetrics::instance().renderPrometheus());
@@ -143,7 +141,6 @@ int main() {
             return res;
         });
 
-        // --- Glowna trasa WebSocket ---
         CROW_WEBSOCKET_ROUTE(app, "/ws")
             .onopen([&](crow::websocket::connection& conn) {
                 (void)conn;
@@ -408,7 +405,6 @@ int main() {
             {"signal", std::to_string(static_cast<int>(obs::g_shutdownSignal))}
         });
 
-        // Powiadomienie graczy i zebranie aktywnych PIN-ow pod mutexem
         std::vector<std::string> activePins;
         {
             std::lock_guard<std::mutex> lock(roomsMutex);
@@ -435,7 +431,6 @@ int main() {
             obs::GameMetrics::instance().setActiveRooms(0);
         }
 
-        // Krotka chwila na wypchniecie ramek rozlaczenia przed zamknieciem petli Crow
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
         app.stop();
@@ -443,7 +438,6 @@ int main() {
             serverThread.join();
         }
 
-        // Synchroniczne zwolnienie PIN-ow w bazie ASP.NET (IsActive = false)
         for (const auto& pin : activePins) {
             obs::WebApiClient::instance().closeRoomSync(pin, 2);
         }
@@ -460,7 +454,6 @@ int main() {
         });
     }
 
-    // Zdejmujemy handler przed zniszczeniem obiektu crowLogHandler na stosie
     crow::logger::setHandler(nullptr);
 
     obs::WebApiClient::instance().shutdown();
