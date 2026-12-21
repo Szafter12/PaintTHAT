@@ -23,6 +23,7 @@ RUN apt-get update && apt-get install -y \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
+RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*    
 COPY --from=build /src/build/GameServer /app/GameServer
 
 EXPOSE 18080
