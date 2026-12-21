@@ -28,10 +28,3 @@ public class LoginHostRequestDto
 
     public bool RememberMe { get; set; } = false;
 }
-public class GoogleLoginRequestDto
-{
-    [Required(ErrorMessage = "IdToken z Google jest wymagany")]
-    public string IdToken { get; set; } = string.Empty;
-
-    public bool RememberMe { get; set; } = false;
-}
