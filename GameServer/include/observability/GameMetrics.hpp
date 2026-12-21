@@ -37,7 +37,6 @@ public:
     GameMetrics(const GameMetrics&) = delete;
     GameMetrics& operator=(const GameMetrics&) = delete;
 
-    // --- Gauges ---
     void setActiveRooms(int64_t count) {
         activeRooms_.store(count < 0 ? 0 : count, std::memory_order_relaxed);
     }
@@ -66,7 +65,6 @@ public:
         webApiQueueDepth_.store(depth < 0 ? 0 : depth, std::memory_order_relaxed);
     }
 
-    // --- Counters ---
     void incPacket(std::string_view type) {
         incLabeledCounter(packetCounts_, type);
     }
@@ -83,7 +81,6 @@ public:
         incLabeledCounter(webApiSuccesses_, endpoint);
     }
 
-    // --- Histogram czasu przetwarzania onPacket ---
     void observePacketDurationUs(uint64_t durationUs) {
         const double seconds = static_cast<double>(durationUs) / 1'000'000.0;
         std::size_t idx = kBucketBounds.size();
@@ -159,7 +156,6 @@ public:
             oss << "\n";
         }
 
-        // Histogram kumulatywny
         oss << "# HELP paintthat_ws_packet_duration_seconds Czas przetwarzania pakietow onPacket.\n"
             << "# TYPE paintthat_ws_packet_duration_seconds histogram\n";
         uint64_t cumulative = 0;
@@ -218,7 +214,6 @@ private:
     std::unordered_map<std::string, uint64_t> webApiSuccesses_;
 };
 
-// Pomiar czasu metodą RAII
 class ScopedPacketTimer {
 public:
     ScopedPacketTimer() : start_(std::chrono::steady_clock::now()) {}
@@ -237,4 +232,4 @@ private:
     std::chrono::steady_clock::time_point start_;
 };
 
-} // namespace obs
+}

@@ -60,17 +60,14 @@ public:
         worker_ = std::thread(&WebApiClient::workerLoop, this);
     }
 
-    // Asynchroniczne zamknięcie pokoju (wywoływane z onClose Hosta)
     void enqueueCloseRoom(const std::string& pin) {
         enqueueTask("rooms_close", "/api/rooms/" + pin + "/close", "");
     }
 
-    // Asynchroniczny zapis rysunku rundy
     void enqueueSaveRound(const std::string& jsonPayload) {
         enqueueTask("history_save_round", "/api/history/save-round", jsonPayload);
     }
 
-    // Synchroniczne zamknięcie przy graceful shutdown (krótki timeout)
     bool closeRoomSync(const std::string& pin, int timeoutSeconds = 2) {
         const std::string corrId = generateCorrelationId();
         const auto res = postOnce("/api/rooms/" + pin + "/close", "", timeoutSeconds, corrId);
@@ -163,7 +160,7 @@ private:
             }
             return false;
         }
-        // HalfOpen: przepuszczamy tylko jedno zadanie testowe naraz
+        
         if (!halfOpenProbeInFlight_) {
             halfOpenProbeInFlight_ = true;
             return true;
@@ -281,7 +278,6 @@ private:
                 break;
             }
 
-            // Exponential backoff przerywalny przy shutdown
             const auto backoff = std::chrono::milliseconds(500 * (1 << (attempt - 1)));
             std::unique_lock<std::mutex> lock(queueMutex_);
             if (cv_.wait_for(lock, backoff, [this] { return stopRequested_; })) {
@@ -289,7 +285,6 @@ private:
             }
         }
 
-        // Błędów 4xx (poza 429) nie traktujemy jako awarii usługi w circuit breakerze
         if (lastResult.retryable()) {
             recordFailure();
         }
@@ -339,4 +334,4 @@ private:
     std::chrono::steady_clock::time_point openUntil_{};
 };
 
-} // namespace obs
+}

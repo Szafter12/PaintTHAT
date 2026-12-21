@@ -52,7 +52,6 @@ inline void installCrashAndSignalHandlers() {
     std::signal(SIGTERM, &handleShutdownSignal);
 }
 
-// Bezpieczne uruchamianie dowolnego wątku (np. timera rundy)
 template <typename Fn>
 std::thread spawnSafeThread(std::string_view taskName, Fn&& fn) {
     std::string name(taskName);
@@ -74,4 +73,4 @@ std::thread spawnSafeThread(std::string_view taskName, Fn&& fn) {
     });
 }
 
-} // namespace obs
+}

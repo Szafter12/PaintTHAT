@@ -173,7 +173,6 @@ public:
                 return;
             }
             if (queue_.size() >= kMaxQueueSize) {
-                // Przy przepełnieniu odrzucamy najstarszy niekrytyczny wpis
                 if (level < LogLevel::Error) {
                     droppedCount_.fetch_add(1, std::memory_order_relaxed);
                     return;
@@ -305,4 +304,4 @@ private:
     std::size_t currentFileSize_ = 0;
 };
 
-} // namespace obs
+}
