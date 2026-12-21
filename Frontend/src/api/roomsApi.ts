@@ -1,4 +1,5 @@
 import { API_CONFIG } from './config';
+import { getAuthHeaders } from './authApi';
 
 export interface CreateRoomResponse {
   gameId?: string;
@@ -17,32 +18,62 @@ export async function createRoomRequest(hostUsername: string): Promise<CreateRoo
   try {
     const response = await fetch(`${API_CONFIG.ASPNET_BASE_URL}/rooms/create`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeaders(),
+      },
       body: JSON.stringify({ hostUsername }),
     });
 
     if (!response.ok) {
-      throw new Error(`Błąd HTTP: ${response.status}`);
+      throw new Error('Błąd tworzenia pokoju w API');
     }
 
-    return (await response.json()) as CreateRoomResponse;
-  } catch (error) {
-    console.warn('ASP.NET API niedostępne – używam lokalnego generatora PIN (Mock):', error);
-    const mockPin = Math.floor(1000 + Math.random() * 9000).toString();
-    return { pin: mockPin };
+    const data = await response.json();
+    return {
+      gameId: data.gameId,
+      pin: String(data.pin),
+    };
+  } catch (err) {
+    console.warn('API niedostępne, generuję lokalny kod PIN:', err);
+    const fallbackPin = Math.floor(1000 + Math.random() * 9000).toString();
+    return { pin: fallbackPin };
   }
 }
 
-export async function saveRoundDrawingRequest(data: SaveRoundRequest): Promise<{ imageUrl: string }> {
-  const response = await fetch(`${API_CONFIG.ASPNET_BASE_URL}/history/save-round`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(data),
-  });
-
-  if (!response.ok) {
-    throw new Error('Nie udało się zapisać rysunku z rundy w ASP.NET.');
+export async function closeRoomRequest(pin: string): Promise<void> {
+  try {
+    await fetch(`${API_CONFIG.ASPNET_BASE_URL}/rooms/${encodeURIComponent(pin)}/close`, {
+      method: 'POST',
+      headers: {
+        ...getAuthHeaders(),
+      },
+      keepalive: true,
+    });
+  } catch {
+    // 
   }
+}
 
-  return (await response.json()) as { imageUrl: string };
+export async function saveRoundDrawingRequest(payload: SaveRoundRequest): Promise<string | null> {
+  try {
+    const response = await fetch(`${API_CONFIG.ASPNET_BASE_URL}/history/save-round`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeaders(),
+      },
+      body: JSON.stringify(payload),
+    });
+
+    if (!response.ok) {
+      throw new Error('Błąd zapisu rysunku rundy');
+    }
+
+    const data = await response.json();
+    return data.imageUrl ?? null;
+  } catch (err) {
+    console.warn('Nie udało się zapisać rysunku rundy:', err);
+    return null;
+  }
 }

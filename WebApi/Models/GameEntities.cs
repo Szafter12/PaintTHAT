@@ -19,6 +19,8 @@ public class GameSession
 
     // One to many relationship with RoundRecord
     public List<RoundRecord> Rounds { get; set; } = new();
+    public Guid? HostUserId { get; set; }
+    public HostUser? HostUser { get; set; }
 }
 
 public class RoundRecord

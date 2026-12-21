@@ -23,10 +23,10 @@ TEST_F(GuessingAndPacketTest, CaseInsensitiveAndWhitespaceTrimmedMatchReturnsGue
 TEST_F(GuessingAndPacketTest, SingleTypoReturnsAlmostGuess) {
     room.setGuessingWord("zamek");
 
-    EXPECT_EQ(room.checkGuess("zamki"), Guessing::Miss); // odległość 2
-    EXPECT_EQ(room.checkGuess("zame"), Guessing::Almost_Guess); // usunięcie 1 znaku
-    EXPECT_EQ(room.checkGuess("zamekk"), Guessing::Almost_Guess); // dodanie 1 znaku
-    EXPECT_EQ(room.checkGuess("samek"), Guessing::Almost_Guess); // zamiana 1 znaku
+    EXPECT_EQ(room.checkGuess("zamki"), Guessing::Miss);
+    EXPECT_EQ(room.checkGuess("zame"), Guessing::Almost_Guess);
+    EXPECT_EQ(room.checkGuess("zamekk"), Guessing::Almost_Guess);
+    EXPECT_EQ(room.checkGuess("samek"), Guessing::Almost_Guess);
 }
 
 TEST_F(GuessingAndPacketTest, CompletelyDifferentWordReturnsMiss) {

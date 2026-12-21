@@ -61,7 +61,7 @@ bool Room::kickPlayer(std::string_view nickname) {
     return true;
 }
 
-void Room::onHostDisconnect() {
+void Room::onHostDisconnect(const std::string &PIN) {
     this->stopCountdown();
 
     std::lock_guard<std::mutex> lock(this->roomMutex);
@@ -81,6 +81,7 @@ void Room::onHostDisconnect() {
     }
     this->players.clear();
     this->drawStack.clear();
+    Helper::notifyBackendCloseRoom(PIN);
 }
 
 void Room::onClose(crow::websocket::connection &conn) {

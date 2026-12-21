@@ -25,6 +25,7 @@ public class AuthService : IAuthService
     private readonly ILogger<AuthService> _logger;
     public async Task<string> LoginWithGoogleAsync(GoogleLoginRequestDto dto)
     {
+<<<<<<< HEAD
         var clientId = _configuration["GoogleAuth:ClientId"];
         if (string.IsNullOrWhiteSpace(clientId))
         {
@@ -34,6 +35,46 @@ public class AuthService : IAuthService
 
         GoogleJsonWebSignature.Payload payload;
         try
+=======
+        _context = context;
+        _configuration = configuration;
+    }
+
+    public async Task<bool> RegisterAsync(RegisterHostRequestDto dto)
+    {
+        var normalizedEmail = dto.Email.Trim().ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(normalizedEmail) || string.IsNullOrWhiteSpace(dto.Password))
+            throw new Exception("Email i hasło są wymagane.");
+
+        if (dto.Password.Length < 6)
+            throw new Exception("Hasło musi mieć co najmniej 6 znaków.");
+
+        var emailExists = await _context.HostUsers.AnyAsync(u => u.Email == normalizedEmail);
+        if (emailExists)
+            throw new Exception("Konto z podanym adresem email już istnieje.");
+
+        var newUser = new HostUser
+        {
+            Email = normalizedEmail,
+            PasswordHash = BCrypt.Net.BCrypt.HashPassword(dto.Password)
+        };
+
+        _context.HostUsers.Add(newUser);
+        await _context.SaveChangesAsync();
+        return true;
+    }
+
+    public async Task<string> LoginAsync(LoginHostRequestDto dto)
+    {
+        var normalizedEmail = dto.Email.Trim().ToLowerInvariant();
+        var user = await _context.HostUsers.FirstOrDefaultAsync(u => u.Email == normalizedEmail);
+        if (user == null || !user.IsActive)
+        {
+            throw new Exception("Nieprawidłowy email lub hasło.");
+        }
+
+        if (!BCrypt.Net.BCrypt.Verify(dto.Password, user.PasswordHash))
+>>>>>>> 9d48978bb05ba5ef40830612fe5ffdb3ef29be37
         {
             var settings = new GoogleJsonWebSignature.ValidationSettings
             {
@@ -47,6 +88,7 @@ public class AuthService : IAuthService
             throw new Exception("Nieprawidłowy lub wygasły token Google.");
         }
 
+<<<<<<< HEAD
         if (string.IsNullOrWhiteSpace(payload.Email) || !payload.EmailVerified)
         {
             _logger.LogWarning("Próba logowania Google z niezweryfikowanym mailem: {Email}", payload.Email);
@@ -86,6 +128,16 @@ public class AuthService : IAuthService
         new Claim(JwtRegisteredClaimNames.Email, user.Email),
         new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
     };
+=======
+        var claims = new[]
+        {
+            new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
+            new Claim(ClaimTypes.Email, user.Email),
+            new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
+            new Claim(JwtRegisteredClaimNames.Email, user.Email),
+            new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
+        };
+>>>>>>> 9d48978bb05ba5ef40830612fe5ffdb3ef29be37
 
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_configuration["JwtSettings:Secret"]!));
         var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);

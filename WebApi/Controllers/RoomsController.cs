@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Mvc;
 using WebApi.DTOs;
 using WebApi.Services;
@@ -16,9 +17,24 @@ public class RoomsController : ControllerBase
     }
 
     [HttpPost("create")]
-    public async Task<ActionResult<CreateRoomResponseDto>> CreateRoom([FromBody] CreateRoomRequestDto? request = null)
+    public async Task<ActionResult<CreateRoomResponseDto>> CreateRoom(
+        [FromBody] CreateRoomRequestDto? request = null
+    )
     {
-        var result = await _gameService.CreateRoomAsync(request?.HostUsername);
+        var userIdRaw = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        var email = User.FindFirstValue(ClaimTypes.Email);
+
+        Guid? hostUserId = Guid.TryParse(userIdRaw, out var parsedId) ? parsedId : null;
+        var effectiveHostName = !string.IsNullOrWhiteSpace(email) ? email : request?.HostUsername;
+
+        var result = await _gameService.CreateRoomAsync(effectiveHostName, hostUserId);
         return Ok(result);
+    }
+
+    [HttpPost("{pin}/close")]
+    public async Task<IActionResult> CloseRoom([FromRoute] string pin)
+    {
+        await _gameService.CloseRoomAsync(pin);
+        return Ok(new { message = $"Pokój {pin} został zamknięty." });
     }
 }
