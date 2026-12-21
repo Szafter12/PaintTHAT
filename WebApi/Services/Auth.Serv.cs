@@ -5,12 +5,15 @@ using System.Text;
 using Microsoft.IdentityModel.Tokens;
 using WebApi.Data;
 using WebApi.DTOs;
+using Google.Apis.Auth;
 using WebApi.Models;
+
 
 namespace WebApi.Services;
 
 public interface IAuthService
 {
+    Task<string> LoginWithGoogleAsync(GoogleLoginRequestDto dto);
     Task<bool> RegisterAsync(RegisterHostRequestDto dto);
     Task<string> LoginAsync(LoginHostRequestDto dto);
 }
@@ -19,53 +22,71 @@ public class AuthService : IAuthService
 {
     private readonly AppDbContext _context;
     private readonly IConfiguration _configuration;
-
-    public AuthService(AppDbContext context, IConfiguration configuration)
+    private readonly ILogger<AuthService> _logger;
+    public async Task<string> LoginWithGoogleAsync(GoogleLoginRequestDto dto)
     {
-        _context = context;
-        _configuration = configuration;
-    }
-
-    public async Task<bool> RegisterAsync(RegisterHostRequestDto dto)
-    {
-        var emailExists = await _context.HostUsers.AnyAsync(u => u.Email == dto.Email);
-        if (emailExists) throw new Exception("Konto z podanym adresem email już istnieje.");
-
-        var newUser = new HostUser
+        var clientId = _configuration["GoogleAuth:ClientId"];
+        if (string.IsNullOrWhiteSpace(clientId))
         {
-            Email = dto.Email,
-            PasswordHash = BCrypt.Net.BCrypt.HashPassword(dto.Password)
-        };
-
-        _context.HostUsers.Add(newUser);
-        await _context.SaveChangesAsync();
-        return true;
-    }
-
-    public async Task<string> LoginAsync(LoginHostRequestDto dto)
-    {
-        // 1. Szukamy gościa w bazie
-        var user = await _context.HostUsers.FirstOrDefaultAsync(u => u.Email == dto.Email);
-        if (user == null || !user.IsActive)
-        {
-            throw new Exception("Nieprawidłowy email lub hasło.");
+            _logger.LogError("Brak konfiguracji GoogleAuth:ClientId.");
+            throw new InvalidOperationException("Logowanie Google nie jest skonfigurowane po stronie serwera.");
         }
 
-        // 2. Weryfikujemy hash
-        if (!BCrypt.Net.BCrypt.Verify(dto.Password, user.PasswordHash))
+        GoogleJsonWebSignature.Payload payload;
+        try
         {
-            throw new Exception("Nieprawidłowy email lub hasło.");
+            var settings = new GoogleJsonWebSignature.ValidationSettings
+            {
+                Audience = new[] { clientId }
+            };
+            payload = await GoogleJsonWebSignature.ValidateAsync(dto.IdToken, settings);
+        }
+        catch (InvalidJwtException ex)
+        {
+            _logger.LogWarning(ex, "Odrzucono nieprawidłowy token Google ID Token.");
+            throw new Exception("Nieprawidłowy lub wygasły token Google.");
         }
 
-        // 3. Budujemy payload tokena (Claims)
+        if (string.IsNullOrWhiteSpace(payload.Email) || !payload.EmailVerified)
+        {
+            _logger.LogWarning("Próba logowania Google z niezweryfikowanym mailem: {Email}", payload.Email);
+            throw new Exception("Adres email w koncie Google nie jest zweryfikowany.");
+        }
+
+        var user = await _context.HostUsers.FirstOrDefaultAsync(u => u.Email == payload.Email);
+        if (user == null)
+        {
+            user = new HostUser
+            {
+                Email = payload.Email,
+                // Losowe hasło, żeby nikt nie wszedł logowaniem bez znania hasła
+                PasswordHash = BCrypt.Net.BCrypt.HashPassword(Guid.NewGuid().ToString("N"))
+            };
+
+            _context.HostUsers.Add(user);
+            await _context.SaveChangesAsync();
+            _logger.LogInformation("Utworzono nowego hosta {UserId} ({Email}) przez Google OAuth.", user.Id, user.Email);
+        }
+        else if (!user.IsActive)
+        {
+            _logger.LogWarning("Próba logowania Google na nieaktywne konto {UserId} ({Email}).", user.Id, user.Email);
+            throw new Exception("Konto jest nieaktywne.");
+        }
+
+        var (token, expires) = GenerateJwtToken(user, dto.RememberMe);
+        _logger.LogInformation("Zalogowano hosta {UserId} przez Google OAuth (RememberMe={RememberMe}, Expires={Expires:u})", user.Id, dto.RememberMe, expires);
+        return token;
+    }
+
+    private (string Token, DateTime Expires) GenerateJwtToken(HostUser user, bool rememberMe)
+    {
         var claims = new[]
         {
-            new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
-            new Claim(JwtRegisteredClaimNames.Email, user.Email),
-            new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
-        };
+        new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
+        new Claim(JwtRegisteredClaimNames.Email, user.Email),
+        new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
+    };
 
-        // 4. Podpisujemy token kluczem z appsettings i ustawiamy czas życia
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_configuration["JwtSettings:Secret"]!));
         var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
 
@@ -73,7 +94,7 @@ public class AuthService : IAuthService
             ? parsedMinutes
             : 60;
 
-        var expires = dto.RememberMe
+        var expires = rememberMe
             ? DateTime.UtcNow.AddDays(30)
             : DateTime.UtcNow.AddMinutes(expiryMinutes);
 
@@ -85,6 +106,58 @@ public class AuthService : IAuthService
             signingCredentials: creds
         );
 
-        return new JwtSecurityTokenHandler().WriteToken(token);
+        return (new JwtSecurityTokenHandler().WriteToken(token), expires);
+    }
+    public AuthService(
+        AppDbContext context,
+        IConfiguration configuration,
+        ILogger<AuthService>? logger = null)
+    {
+        _context = context;
+        _configuration = configuration;
+        _logger = logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<AuthService>.Instance;
+    }
+
+    public async Task<bool> RegisterAsync(RegisterHostRequestDto dto)
+    {
+        var emailExists = await _context.HostUsers.AnyAsync(u => u.Email == dto.Email);
+        if (emailExists)
+        {
+            _logger.LogWarning("Próba rejestracji na istniejący email: {Email}", dto.Email);
+            throw new Exception("Konto z podanym adresem email już istnieje.");
+        }
+
+        var newUser = new HostUser
+        {
+            Email = dto.Email,
+            PasswordHash = BCrypt.Net.BCrypt.HashPassword(dto.Password)
+        };
+
+        _context.HostUsers.Add(newUser);
+        await _context.SaveChangesAsync();
+
+        _logger.LogInformation("Zarejestrowano nowego hosta {UserId} ({Email})", newUser.Id, newUser.Email);
+        return true;
+    }
+
+    public async Task<string> LoginAsync(LoginHostRequestDto dto)
+    {
+        // Szukamy gościa w bazie
+        var user = await _context.HostUsers.FirstOrDefaultAsync(u => u.Email == dto.Email);
+        if (user == null || !user.IsActive)
+        {
+            _logger.LogWarning("Nieudane logowanie (brak konta lub nieaktywne): {Email}", dto.Email);
+            throw new Exception("Nieprawidłowy email lub hasło.");
+        }
+
+        // Weryfikujemy hash
+        if (!BCrypt.Net.BCrypt.Verify(dto.Password, user.PasswordHash))
+        {
+            _logger.LogWarning("Nieudane logowanie (błędne hasło) dla hosta {UserId} ({Email})", user.Id, user.Email);
+            throw new Exception("Nieprawidłowy email lub hasło.");
+        }
+        var (token, expires) = GenerateJwtToken(user, dto.RememberMe);
+        _logger.LogInformation("Zalogowano hosta {UserId} (RememberMe={RememberMe}, Expires={Expires:u})", user.Id, dto.RememberMe, expires);
+        return token;
     }
 }

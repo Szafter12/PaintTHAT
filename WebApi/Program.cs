@@ -1,10 +1,12 @@
-using Microsoft.EntityFrameworkCore;
-using WebApi.Data;
-using WebApi.Services;
-using System.Text;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
+using System.Text;
+using WebApi.Data;
+using WebApi.HealthChecks;
+using WebApi.Middleware;
+using WebApi.Services;
 /*
 - TODO
 - logowanie
@@ -56,7 +58,8 @@ builder.Services.AddDbContext<AppDbContext>(options =>
 
 builder.Services.AddScoped<IGameService, GameService>();
 builder.Services.AddScoped<IAuthService, AuthService>();
-
+builder.Services.AddHealthChecks()
+    .AddCheck<SqliteHealthCheck>("sqlite");
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
@@ -82,8 +85,11 @@ builder.Services.AddCors(options =>
               .AllowAnyHeader();
     });
 });
+
+builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 builder.Services.AddProblemDetails();
 builder.Services.AddHttpContextAccessor();
+
 var app = builder.Build();
 app.UseExceptionHandler();
 app.UseSwagger();
@@ -106,6 +112,9 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.MapGet("/", () => Results.Redirect("/swagger")).ExcludeFromDescription();
 app.MapGet("/api/health", () => Results.Ok(new { status = "Healthy", timestamp = DateTime.UtcNow }));
+app.MapHealthChecks("/api/health/ready");
+
+
 app.MapControllers();
 
 app.Run();
