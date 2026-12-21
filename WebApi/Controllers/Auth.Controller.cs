@@ -54,4 +54,11 @@ public class AuthController : ControllerBase
             email
         });
     }
+
+    [HttpPost("google")]
+    public async Task<IActionResult> GoogleLogin([FromBody] GoogleLoginRequestDto request)
+    {
+        var token = await _authService.LoginWithGoogleAsync(request);
+        return Ok(new { token });
+    }
 }
