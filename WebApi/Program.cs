@@ -194,26 +194,22 @@ try
 
     app.MapGet("/", () => Results.Redirect("/swagger")).ExcludeFromDescription();
 
-    // Liveness: sam proces żyje
     app.MapHealthChecks("/api/health/live", new HealthCheckOptions
     {
         Predicate = _ => false
     });
 
-    // Readiness: baza SQLite gotowa (wykorzystywane przez Docker healthcheck)
     app.MapHealthChecks("/api/health/ready", new HealthCheckOptions
     {
         Predicate = check => check.Tags.Contains("ready"),
         ResponseWriter = WriteHealthJsonAsync
     });
 
-    // Pełny raport zależności (zachowuje dotychczasowy adres /api/health)
     app.MapHealthChecks("/api/health", new HealthCheckOptions
     {
         ResponseWriter = WriteHealthJsonAsync
     });
 
-    // Metryki dla Prometheusa (nie wystawiaj publicznie przez Nginx!)
     app.MapMetrics("/metrics");
 
     app.MapControllers();

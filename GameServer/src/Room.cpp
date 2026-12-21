@@ -1,9 +1,70 @@
 #include "../include/Room.hpp"
+#include "../include/observability/GameMetrics.hpp"
+#include "../include/observability/JsonLogger.hpp"
+
+#include <chrono>
+#include <thread>
 
 namespace {
     std::mt19937 &getRng() {
-        static std::mt19937 rng{std::random_device{}()};
+        thread_local std::mt19937 rng{std::random_device{}()};
         return rng;
+    }
+
+    void safeSendText(crow::websocket::connection *conn,
+                      const std::string &serialized,
+                      const std::string &pin) {
+        if (!conn) return;
+        try {
+            conn->send_text(serialized);
+        } catch (const std::exception &e) {
+            obs::GameMetrics::instance().incError("WS_SEND_ERROR");
+            obs::JsonLogger::instance().warn("Nie udalo sie wyslac ramki WS z pokoju", {
+                {"event", "ws_send_error"},
+                {"pin", pin},
+                {"error", e.what()}
+            });
+        } catch (...) {
+            obs::GameMetrics::instance().incError("WS_SEND_ERROR");
+            obs::JsonLogger::instance().warn("Nieznany blad podczas wysylania ramki WS z pokoju", {
+                {"event", "ws_send_error"},
+                {"pin", pin}
+            });
+        }
+    }
+
+    void safeCloseConn(crow::websocket::connection *conn, const std::string &pin) {
+        if (!conn) return;
+        try {
+            conn->close();
+        } catch (const std::exception &e) {
+            obs::GameMetrics::instance().incError("WS_CLOSE_ERROR");
+            obs::JsonLogger::instance().warn("Nie udalo sie zamknac polaczenia WS", {
+                {"event", "ws_close_error"},
+                {"pin", pin},
+                {"error", e.what()}
+            });
+        } catch (...) {
+            obs::GameMetrics::instance().incError("WS_CLOSE_ERROR");
+            obs::JsonLogger::instance().warn("Nieznany blad podczas zamykania polaczenia WS", {
+                {"event", "ws_close_error"},
+                {"pin", pin}
+            });
+        }
+    }
+
+    bool lockRoomInterruptibly(std::mutex &m,
+                               const std::stop_token &stoken,
+                               std::unique_lock<std::mutex> &outLock) {
+        while (!stoken.stop_requested()) {
+            std::unique_lock<std::mutex> lock(m, std::try_to_lock);
+            if (lock.owns_lock()) {
+                outLock = std::move(lock);
+                return true;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return false;
     }
 }
 
@@ -23,7 +84,15 @@ void Room::changeState(std::unique_ptr<IRoomState> newState) {
 void Room::onPacket(crow::websocket::connection &conn, const json &packet) {
     std::lock_guard<std::mutex> lock(this->roomMutex);
     if (packet.value("type", "") == "PING") {
-        conn.send_text(R"({"type":"PONG","payload":{}})");
+        safeSendText(&conn, R"({"type":"PONG","payload":{}})", this->pin);
+        return;
+    }
+    if (!this->currentState) {
+        obs::GameMetrics::instance().incError("NULL_ROOM_STATE");
+        obs::JsonLogger::instance().error("Brak aktywnego stanu pokoju podczas obslugi pakietu", {
+            {"event", "null_room_state"},
+            {"pin", this->pin}
+        });
         return;
     }
     this->currentState->handlePacket(*this, conn, packet);
@@ -35,11 +104,19 @@ void Room::removePlayerAt(size_t idx) {
 
     std::vector<size_t> updatedStack;
     updatedStack.reserve(this->drawStack.size());
-    for (size_t stackIdx: this->drawStack) {
+    for (size_t stackIdx : this->drawStack) {
         if (stackIdx == idx) continue;
         updatedStack.push_back(stackIdx > idx ? stackIdx - 1 : stackIdx);
     }
     this->drawStack = std::move(updatedStack);
+
+    std::vector<size_t> updatedGuessed;
+    updatedGuessed.reserve(this->guessedQueue.size());
+    for (size_t guessedIdx : this->guessedQueue) {
+        if (guessedIdx == idx) continue;
+        updatedGuessed.push_back(guessedIdx > idx ? guessedIdx - 1 : guessedIdx);
+    }
+    this->guessedQueue = std::move(updatedGuessed);
 }
 
 bool Room::kickPlayer(std::string_view nickname) {
@@ -49,14 +126,21 @@ bool Room::kickPlayer(std::string_view nickname) {
     if (it == this->players.end()) return false;
 
     crow::websocket::connection *targetConn = it->getConn();
+    std::string kickedNick = it->getNick();
     size_t idx = static_cast<size_t>(std::distance(this->players.begin(), it));
 
     this->removePlayerAt(idx);
 
     if (targetConn) {
-        targetConn->send_text(Packet::makeKicked("Host usunął Cię z pokoju.").dump());
-        targetConn->close();
+        safeSendText(targetConn, Packet::makeKicked("Host usunął Cię z pokoju.").dump(), this->pin);
+        safeCloseConn(targetConn, this->pin);
     }
+
+    obs::JsonLogger::instance().info("Wyrzucono gracza z pokoju", {
+        {"event", "player_kicked"},
+        {"pin", this->pin},
+        {"nickname", kickedNick}
+    });
 
     return true;
 }
@@ -72,16 +156,16 @@ void Room::onHostDisconnect(const std::string &PIN) {
         "Host opuścił pokój. Rozgrywka została zakończona."
     ).dump();
 
-    for (auto &player: this->players) {
+    for (auto &player : this->players) {
         if (crow::websocket::connection *pConn = player.getConn()) {
             player.resetConn();
-            pConn->send_text(msg);
-            pConn->close();
+            safeSendText(pConn, msg, PIN);
+            safeCloseConn(pConn, PIN);
         }
     }
     this->players.clear();
     this->drawStack.clear();
-    Helper::notifyBackendCloseRoom(PIN);
+    this->guessedQueue.clear();
 }
 
 void Room::onClose(crow::websocket::connection &conn) {
@@ -110,19 +194,31 @@ void Room::setupRoom(const json &packet) {
     const auto &payload = packet.at("payload");
     this->currentRound = 0;
     this->drawStack.clear();
+    this->guessedQueue.clear();
     int maxRounds_p = payload.at("maxRounds").get<int>();
     int roundTime_p = payload.at("roundTime").get<int>();
+    auto words = payload.at("words").get<std::vector<std::string>>();
+    const std::size_t wordsCount = words.size();
 
     this->maxRounds = std::max(1, maxRounds_p);
     this->roundTime = std::max(10, roundTime_p);
-    this->initWordPool(payload.at("words").get<std::vector<std::string> >());
+    this->initWordPool(std::move(words));
 
-    for (auto &player: this->players) {
+    for (auto &player : this->players) {
         player.resetPoints();
         player.resetCurrentRoundPoints();
         player.setIsGuessed(false);
         player.setIsDrawer(false);
     }
+
+    obs::JsonLogger::instance().info("Skonfigurowano gre w pokoju", {
+        {"event", "room_setup"},
+        {"pin", this->pin},
+        {"maxRounds", std::to_string(this->maxRounds)},
+        {"roundTime", std::to_string(this->roundTime)},
+        {"wordsCount", std::to_string(wordsCount)},
+        {"playersCount", std::to_string(this->players.size())}
+    });
 }
 
 void Room::addPlayer(crow::websocket::connection &conn, std::string_view playerName) {
@@ -139,18 +235,18 @@ void Room::broadcastAll(const json &packet) const {
     const std::string serialized = packet.dump();
 
     if (this->hostConn) {
-        this->hostConn->send_text(serialized);
+        safeSendText(this->hostConn, serialized, this->pin);
     }
 
-    for (const auto &player: this->players) {
+    for (const auto &player : this->players) {
         if (player.getConn()) {
-            player.getConn()->send_text(serialized);
+            safeSendText(player.getConn(), serialized, this->pin);
         }
     }
 }
 
 Player *Room::getCurrentDrawer() {
-    for (auto &player: this->players) {
+    for (auto &player : this->players) {
         if (player.getIsDrawer() && player.getConn()) return &player;
     }
 
@@ -160,7 +256,7 @@ Player *Room::getCurrentDrawer() {
 Player *Room::getPlayerByConn(const crow::websocket::connection *conn) {
     if (!conn) return nullptr;
 
-    for (auto &player: this->players) {
+    for (auto &player : this->players) {
         if (player.getConn() == conn) return &player;
     }
 
@@ -190,7 +286,7 @@ void Room::addToGuessQueue(const crow::websocket::connection *conn) {
 
 int Room::getPlayersCount() const {
     int count{0};
-    for (auto &player: this->players) {
+    for (auto &player : this->players) {
         if (player.getConn() != nullptr) {
             count++;
         }
@@ -208,7 +304,7 @@ bool Room::is_drawStackEmpty() const {
 }
 
 bool Room::isAllGuessed() const {
-    for (const auto &player: this->players) {
+    for (const auto &player : this->players) {
         if (!player.getConn() || player.getIsDrawer()) continue;
         if (!player.getIsGuessed()) return false;
     }
@@ -229,8 +325,7 @@ void Room::prepareNewRoundQueue() {
         }
     }
 
-    static std::mt19937 rng{std::random_device{}()};
-    std::ranges::shuffle(this->drawStack, rng);
+    std::ranges::shuffle(this->drawStack, getRng());
 }
 
 Guessing Room::checkGuess(std::string_view guess) const {
@@ -247,7 +342,7 @@ Guessing Room::checkGuess(std::string_view guess) const {
 }
 
 Player *Room::popNextDrawer() {
-    for (auto &p: players) {
+    for (auto &p : players) {
         p.setIsDrawer(false);
         p.setIsGuessed(false);
     }
@@ -287,15 +382,15 @@ int Room::addPointsToPlayers(const crow::websocket::connection *conn) {
 
 void Room::sendJson(crow::websocket::connection *conn, const nlohmann::json &packet) {
     if (conn != nullptr) {
-        conn->send_text(packet.dump());
+        safeSendText(conn, packet.dump(), "");
     }
 }
 
 void Room::broadcastExcept(const crow::websocket::connection *conn, const json &packet) const {
     const std::string serialized = packet.dump();
-    for (auto &player: this->players) {
+    for (auto &player : this->players) {
         if (!player.getConn() || player.getConn() == conn) continue;
-        player.getConn()->send_text(serialized);
+        safeSendText(player.getConn(), serialized, this->pin);
     }
 }
 
@@ -339,6 +434,13 @@ const std::vector<std::string> &Room::drawThreeWordsFromPool() {
         wordsPool.pop_back();
     }
 
+    if (this->currentWordsChoices.empty()) {
+        obs::JsonLogger::instance().warn("Brak dostepnych hasel w puli pokoju", {
+            {"event", "word_pool_empty"},
+            {"pin", this->pin}
+        });
+    }
+
     return this->currentWordsChoices;
 }
 
@@ -350,7 +452,7 @@ bool Room::selectWordFromChoices(const std::string &chosenWord) {
 
     this->guessingWord = chosenWord;
 
-    for (const auto &word: this->currentWordsChoices) {
+    for (const auto &word : this->currentWordsChoices) {
         if (word != chosenWord) {
             this->wordsPool.push_back(word);
         }
@@ -375,7 +477,7 @@ int Room::getTimeLeft() const {
 
 size_t Room::getGuessedPlayersCount() const {
     size_t guessedPlayersCount = 0;
-    for (const auto &player: this->players) {
+    for (const auto &player : this->players) {
         if (player.getConn() && player.getIsGuessed()) {
             guessedPlayersCount++;
         }
@@ -408,27 +510,63 @@ void Room::stopCountdown() {
 }
 
 void Room::roundCountdownWorker(const std::stop_token &stoken, int seconds) {
-    for (int i = seconds; i > 0; --i) {
-        {
+    try {
+        obs::JsonLogger::instance().debug("Uruchomiono timer rundy", {
+            {"event", "round_timer_started"},
+            {"pin", this->pin},
+            {"seconds", std::to_string(seconds)}
+        });
+
+        for (int i = seconds; i > 0; --i) {
+            if (stoken.stop_requested()) return;
+
             this->timeLeft.store(i);
-            std::unique_lock<std::mutex> timerLock(this->timerMutex);
-            if (this->timerCv.wait_for(timerLock, stoken, std::chrono::seconds(1), [] { return false; })) {
+            {
+                std::unique_lock<std::mutex> timerLock(this->timerMutex);
+                if (this->timerCv.wait_for(timerLock, stoken, std::chrono::seconds(1), [] { return false; })) {
+                    return;
+                }
+            }
+
+            if (stoken.stop_requested()) return;
+
+            json packet = Packet::makeTimeLeft(i - 1);
+
+            std::unique_lock<std::mutex> roomLock;
+            if (!lockRoomInterruptibly(this->roomMutex, stoken, roomLock)) {
                 return;
             }
+            if (stoken.stop_requested()) return;
+            this->broadcastAll(packet);
         }
 
         if (stoken.stop_requested()) return;
 
-        json packet = Packet::makeTimeLeft(i - 1);
+        std::unique_lock<std::mutex> roomLock;
+        if (!lockRoomInterruptibly(this->roomMutex, stoken, roomLock)) {
+            return;
+        }
+        if (stoken.stop_requested()) return;
 
-        std::lock_guard<std::mutex> roomLock(this->roomMutex);
-        this->broadcastAll(packet);
+        this->timeLeft.store(0);
+        this->round_ends_holder = true;
+        obs::JsonLogger::instance().debug("Czas rundy dobiegl konca", {
+            {"event", "round_timer_ended"},
+            {"pin", this->pin}
+        });
+        this->changeState(std::make_unique<RoundEndState>());
+    } catch (const std::exception &e) {
+        obs::GameMetrics::instance().incError("TIMER_EXCEPTION");
+        obs::JsonLogger::instance().error("Wyjatek w watku timera rundy", {
+            {"event", "round_timer_exception"},
+            {"pin", this->pin},
+            {"error", e.what()}
+        });
+    } catch (...) {
+        obs::GameMetrics::instance().incError("TIMER_UNKNOWN_EXCEPTION");
+        obs::JsonLogger::instance().error("Nieznany wyjatek w watku timera rundy", {
+            {"event", "round_timer_exception"},
+            {"pin", this->pin}
+        });
     }
-
-    if (stoken.stop_requested()) return;
-
-    this->round_ends_holder = true;
-
-    std::lock_guard<std::mutex> roomLock(this->roomMutex);
-    this->changeState(std::make_unique<RoundEndState>());
 }

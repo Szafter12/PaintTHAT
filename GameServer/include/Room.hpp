@@ -21,7 +21,9 @@ class Room {
 public:
     // Constructor & Destructor
     Room(crow::websocket::connection &conn, const std::string &pin);
-
+    ~Room() {
+        this->stopCountdown();
+    }
     // Handling state
     void changeState(std::unique_ptr<IRoomState> newState);
 

@@ -5,7 +5,7 @@
 
 # dotenv files
 .env
-
+Data/logs
 # User-specific files
 *.rsuser
 *.suo

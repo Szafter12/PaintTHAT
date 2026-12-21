@@ -1,0 +1,49 @@
+groups:
+  - name: paintthat_alerts
+    rules:
+      - alert: WebApiDown
+        expr: up{job="paintthat-webapi"} == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "PaintThat WebApi nie odpowiada"
+
+      - alert: HighHttp5xxRate
+        expr: rate(http_requests_received_total{code=~"5.."}[5m]) > 0.1
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Wysoki odsetek błędów HTTP 5xx na WebApi"
+
+      - alert: FrontendCrashSpike
+        expr: increase(paintthat_client_errors_total{level="fatal"}[5m]) >= 3
+        labels:
+          severity: warning
+        annotations:
+          summary: "Co najmniej 3 krytyczne crashe na froncie w ciągu 5 minut"
+
+      - alert: GameServerDown
+        expr: up{job="paintthat-gameserver"} == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "PaintThat GameServer (C++) nie odpowiada"
+
+      - alert: GameServerCircuitBreakerOpen
+        expr: paintthat_webapi_circuit_breaker_open == 1
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "GameServer otworzył circuit breaker dla komunikacji z WebApi"
+
+      - alert: GameServerHighPacketErrors
+        expr: sum(rate(paintthat_ws_errors_total[5m])) > 0.5
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Wzrost błędów parsowania / wyjątków na GameServer"

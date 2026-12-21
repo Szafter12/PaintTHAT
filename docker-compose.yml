@@ -28,8 +28,21 @@ services:
     container_name: paintthat-gameserver
     ports:
       - '18080:18080'
-    restart: unless-stopped
+    environment:
+      - WEBAPI_HOST=webapi
+      - WEBAPI_PORT=5098
+      - LOG_LEVEL=info
+      - LOG_DIR=/app/logs
+    volumes:
+      - gameserver_logs:/app/logs
     stop_grace_period: 15s
+    healthcheck:
+      test: ['CMD', 'curl', '-fsS', 'http://localhost:18080/health']
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
 
   frontend:
     build:
@@ -50,3 +63,4 @@ services:
 volumes:
   webapi_data:
   webapi_drawings:
+  gameserver_logs:
