@@ -46,12 +46,30 @@ export async function loginHostRequest(email: string, password: string): Promise
     skipAuthExpiryHandler: true,
   });
 
-  if (!data?.token) {
+  return finalizeSession(data?.token);
+}
+
+export async function googleLoginHostRequest(
+  idToken: string,
+  rememberMe = true
+): Promise<AuthHostProfile> {
+  const data = await apiFetch<{ token?: string }>(`${API_CONFIG.ASPNET_BASE_URL}/auth/google`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ idToken, rememberMe }),
+    skipAuthExpiryHandler: true,
+  });
+
+  return finalizeSession(data?.token);
+}
+
+async function finalizeSession(token?: string): Promise<AuthHostProfile> {
+  if (!token) {
     throw new Error('Serwer nie zwrócił tokenu logowania.');
   }
 
-  setStoredAuthToken(data.token);
-  const profile = await fetchCurrentHostRequest(data.token);
+  setStoredAuthToken(token);
+  const profile = await fetchCurrentHostRequest(token);
   if (!profile) {
     clearStoredAuthToken();
     throw new Error('Nie udało się pobrać profilu użytkownika.');

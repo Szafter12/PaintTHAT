@@ -1,9 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
+  googleLoginHostRequest,
   loginHostRequest,
   registerHostRequest,
   type AuthHostProfile,
 } from '../api/authApi';
+import { GoogleSignInButton } from '../components/GoogleSignInButton';
 import { showNotice } from '../hooks/notice';
 
 interface MenuViewProps {
@@ -89,6 +91,24 @@ export function MenuView({
       setConfirmPassword('');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Wystąpił błąd autoryzacji.';
+      setErrorMsg(msg);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleGoogleCredential = async (idToken: string) => {
+    setErrorMsg(null);
+    setIsSubmitting(true);
+    try {
+      const profile = await googleLoginHostRequest(idToken, true);
+      onAuthSuccess?.(profile);
+      showNotice(`Zalogowano jako ${profile.email}.`, {
+        title: 'Logowanie Google',
+        type: 'info',
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Nie udało się zalogować przez Google.';
       setErrorMsg(msg);
     } finally {
       setIsSubmitting(false);
@@ -411,6 +431,28 @@ export function MenuView({
                   : 'Zarejestruj i zaloguj'}
               </button>
             </form>
+
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '12px',
+                color: '#64748b',
+                fontSize: '14px',
+                margin: '4px 0',
+              }}
+            >
+              <div style={{ flex: 1, height: '1px', background: 'rgba(255,255,255,0.14)' }} />
+              <span>lub</span>
+              <div style={{ flex: 1, height: '1px', background: 'rgba(255,255,255,0.14)' }} />
+            </div>
+
+            <GoogleSignInButton
+              mode={authMode}
+              disabled={isSubmitting}
+              onCredential={handleGoogleCredential}
+              onError={(msg) => setErrorMsg(msg)}
+            />
           </div>
         )}
 

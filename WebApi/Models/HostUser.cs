@@ -12,8 +12,13 @@ public class HostUser
     [MaxLength(100)]
     public string Email { get; set; } = string.Empty;
 
-    [Required]
-    public string PasswordHash { get; set; } = string.Empty;
+    public string? PasswordHash { get; set; }
+
+    [MaxLength(100)]
+    public string? GoogleSubjectId { get; set; }
+
+    [MaxLength(20)]
+    public string AuthProvider { get; set; } = "Local"; // "Local" | "Google"
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 

@@ -1,6 +1,7 @@
 ﻿using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
+using Google.Apis.Auth;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using WebApi.Data;
@@ -15,6 +16,7 @@ public interface IAuthService
 {
     Task<bool> RegisterAsync(RegisterHostRequestDto dto);
     Task<string> LoginAsync(LoginHostRequestDto dto);
+    Task<string> LoginWithGoogleAsync(GoogleLoginRequestDto dto);
 }
 
 public class AuthService : IAuthService
@@ -53,7 +55,8 @@ public class AuthService : IAuthService
         var newUser = new HostUser
         {
             Email = normalizedEmail,
-            PasswordHash = BCrypt.Net.BCrypt.HashPassword(dto.Password)
+            PasswordHash = BCrypt.Net.BCrypt.HashPassword(dto.Password),
+            AuthProvider = "Local"
         };
 
         _context.HostUsers.Add(newUser);
@@ -73,12 +76,96 @@ public class AuthService : IAuthService
             throw new UnauthorizedException("Nieprawidłowy email lub hasło.");
         }
 
+        if (string.IsNullOrEmpty(user.PasswordHash))
+        {
+            GameMetrics.AuthAttemptsTotal.WithLabels("login", "failure").Inc();
+            throw new UnauthorizedException("To konto korzysta z logowania przez Google. Użyj przycisku Google.");
+        }
+
         if (!BCrypt.Net.BCrypt.Verify(dto.Password, user.PasswordHash))
         {
             GameMetrics.AuthAttemptsTotal.WithLabels("login", "failure").Inc();
             throw new UnauthorizedException("Nieprawidłowy email lub hasło.");
         }
 
+        GameMetrics.AuthAttemptsTotal.WithLabels("login", "success").Inc();
+        return GenerateJwtToken(user, dto.RememberMe);
+    }
+
+    public async Task<string> LoginWithGoogleAsync(GoogleLoginRequestDto dto)
+    {
+        var googleClientId = _configuration["GoogleAuth:ClientId"];
+        if (string.IsNullOrWhiteSpace(googleClientId))
+        {
+            throw new InvalidOperationException("Brak konfiguracji GoogleAuth:ClientId na serwerze.");
+        }
+
+        GoogleJsonWebSignature.Payload payload;
+        try
+        {
+            var settings = new GoogleJsonWebSignature.ValidationSettings
+            {
+                Audience = [googleClientId]
+            };
+            payload = await GoogleJsonWebSignature.ValidateAsync(dto.IdToken, settings);
+        }
+        catch (InvalidJwtException)
+        {
+            GameMetrics.AuthAttemptsTotal.WithLabels("google", "failure").Inc();
+            throw new UnauthorizedException("Nieprawidłowy lub wygasły token Google.");
+        }
+
+        if (!payload.EmailVerified || string.IsNullOrWhiteSpace(payload.Email))
+        {
+            GameMetrics.AuthAttemptsTotal.WithLabels("google", "failure").Inc();
+            throw new UnauthorizedException("Konto Google musi mieć zweryfikowany adres email.");
+        }
+
+        var normalizedEmail = payload.Email.Trim().ToLowerInvariant();
+
+        // 1. Szukamy po stałym identyfikatorze Google
+        var user = await _context.HostUsers
+            .FirstOrDefaultAsync(u => u.GoogleSubjectId == payload.Subject);
+
+        // 2. Jeśli brak, szukamy po emailu i łączymy konto z Google
+        if (user == null)
+        {
+            user = await _context.HostUsers
+                .FirstOrDefaultAsync(u => u.Email == normalizedEmail);
+
+            if (user != null)
+            {
+                user.GoogleSubjectId = payload.Subject;
+                await _context.SaveChangesAsync();
+            }
+            else
+            {
+                // 3. Nowy użytkownik — automatyczna rejestracja
+                user = new HostUser
+                {
+                    Email = normalizedEmail,
+                    PasswordHash = null,
+                    GoogleSubjectId = payload.Subject,
+                    AuthProvider = "Google",
+                    IsActive = true
+                };
+                _context.HostUsers.Add(user);
+                await _context.SaveChangesAsync();
+            }
+        }
+
+        if (!user.IsActive)
+        {
+            GameMetrics.AuthAttemptsTotal.WithLabels("google", "failure").Inc();
+            throw new UnauthorizedException("To konto jest nieaktywne.");
+        }
+
+        GameMetrics.AuthAttemptsTotal.WithLabels("google", "success").Inc();
+        return GenerateJwtToken(user, dto.RememberMe);
+    }
+
+    private string GenerateJwtToken(HostUser user, bool rememberMe)
+    {
         var claims = new[]
         {
             new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
@@ -95,7 +182,7 @@ public class AuthService : IAuthService
             ? parsedMinutes
             : 60;
 
-        var expires = dto.RememberMe
+        var expires = rememberMe
             ? DateTime.UtcNow.AddDays(30)
             : DateTime.UtcNow.AddMinutes(expiryMinutes);
 
@@ -107,7 +194,6 @@ public class AuthService : IAuthService
             signingCredentials: creds
         );
 
-        GameMetrics.AuthAttemptsTotal.WithLabels("login", "success").Inc();
         return new JwtSecurityTokenHandler().WriteToken(token);
     }
 }

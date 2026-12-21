@@ -5,17 +5,21 @@ services:
       dockerfile: Dockerfile
     container_name: paintthat-webapi
     ports:
-      - "5098:5098"
+      - '5098:5098'
     volumes:
       - webapi_data:/workspace/data
       - webapi_drawings:/workspace/wwwroot/drawings
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:5098/api/health/ready"]
+      test: ['CMD', 'curl', '-fsS', 'http://localhost:5098/api/health/ready']
       interval: 15s
       timeout: 5s
       retries: 3
       start_period: 15s
+    environment:
+      - GoogleAuth__ClientId=${GOOGLE_CLIENT_ID:?Brak GOOGLE_CLIENT_ID w .env}
+      - JwtSettings__Secret=${JWT_SECRET:?Brak JWT_SECRET w .env}
+      - Alerting__WebhookUrl=${ALERT_WEBHOOK_URL:-}
 
   gameserver:
     build:
@@ -23,7 +27,7 @@ services:
       dockerfile: Dockerfile
     container_name: paintthat-gameserver
     ports:
-      - "18080:18080"
+      - '18080:18080'
     restart: unless-stopped
     stop_grace_period: 15s
 
@@ -31,9 +35,11 @@ services:
     build:
       context: ./Frontend
       dockerfile: Dockerfile
+      args:
+        VITE_GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?Brak GOOGLE_CLIENT_ID w .env}
     container_name: paintthat-frontend
     ports:
-      - "5173:80"
+      - '5173:80'
     depends_on:
       webapi:
         condition: service_healthy
@@ -43,4 +49,4 @@ services:
 
 volumes:
   webapi_data:
-  webapi_drawings:  
+  webapi_drawings:
